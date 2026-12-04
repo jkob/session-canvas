@@ -15,6 +15,8 @@ It runs on your own machine and controls your own sessions: it types into them, 
 
 ## Set up
 
+The quickest way: open Claude Code in this folder and run `/setup`. It checks what is installed, asks for your settings, writes `.env`, adds the wall hooks and starts the app. To do it by hand:
+
 ```
 npm install
 cp .env.example .env
