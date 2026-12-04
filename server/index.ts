@@ -6,7 +6,7 @@ import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
 import { PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
-import { config, expand } from './config.ts'
+import { config, expand, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness } from './github.ts'
@@ -183,8 +183,8 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
   const project = store.project(ticket.projectId)
-  const repo = expand(project.repoPath ?? config.defaultRepo)
-  if (!fs.existsSync(repo)) throw new HttpError(400, `Repo folder does not exist: ${repo}`)
+  const repo = projectRepo(project.repoPath)
+  if (!repo || !fs.existsSync(repo)) throw new HttpError(400, repo ? `Repo folder does not exist: ${repo}` : 'No repo folder: set DEFAULT_REPO in .env, or a folder on the project')
   if (implementers(ticket, sessions).length) {
     throw new HttpError(409, `${ticket.identifier} already has a session`)
   }
@@ -204,7 +204,7 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   }
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
-    text: `${config.reviewAsk ? `STAYLIVE_REVIEW_ASK=${config.reviewAsk} ` : ''}${config.claudeCmd}${implement ? ` ${shellQuote(implementPrompt(ticketId, promptTemplate))}` : ''}`,
+    text: `${config.sessionEnv ? `${config.sessionEnv} ` : ''}${config.claudeCmd}${implement ? ` ${shellQuote(implementPrompt(ticketId, promptTemplate))}` : ''}`,
     keys: ['enter'],
   })
   return { paneId: created.root_pane.pane_id, path: created.worktree?.path ?? created.root_pane.cwd }
@@ -214,7 +214,7 @@ async function startVerifier(ticketId: number) {
   const ticket = store.ticket(ticketId)
   if (!ticket) return
   const project = store.project(ticket.projectId)
-  const repo = expand(project.repoPath ?? config.defaultRepo)
+  const repo = projectRepo(project.repoPath)
   const author = implementers(ticket, sessions)[0]
   await refreshReadiness(ticket.prs.map((pr) => pr.url))
   let pane
@@ -336,8 +336,8 @@ async function startBoss(projectId: number, scoping = false) {
   const project = store.project(projectId)
   if (!project) throw new HttpError(404, 'Project not found')
   if (sessions.some((session) => session.bossProjectId === projectId)) throw new HttpError(409, 'The project boss is already running')
-  const repo = expand(project.repoPath ?? config.defaultRepo)
-  if (!fs.existsSync(repo)) throw new HttpError(400, `Repo folder does not exist: ${repo}`)
+  const repo = projectRepo(project.repoPath)
+  if (!repo || !fs.existsSync(repo)) throw new HttpError(400, repo ? `Repo folder does not exist: ${repo}` : 'No repo folder: set DEFAULT_REPO in .env, or a folder on the project')
   const previous = store.bosses().find((boss) => boss.projectId === projectId)?.sessionId
   const resume = previous && transcriptPath(previous) ? ` --resume ${previous}` : ''
   const promptFile = path.join(config.dataDir, `boss-prompt-${projectId}.md`)

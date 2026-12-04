@@ -11,7 +11,7 @@ It runs on your own machine and controls your own sessions: it types into them, 
 - [herdr](https://github.com/herdrdev/herdr), running. The canvas talks to its socket at `~/.config/herdr/herdr.sock`.
 - Claude Code.
 - A personal Linear API key: Linear › Settings › Security & access › Personal API keys.
-- For cruise: the Claude in Chrome extension (the verifier tests features in Chrome) and the StayLive review plugin (ticket sessions push through its gate).
+- For cruise: the Claude in Chrome extension (the verifier tests features in Chrome).
 
 ## Set up
 
@@ -23,11 +23,13 @@ cp .env.example .env
 npm run dev            # http://127.0.0.1:4300
 ```
 
-In `.env`, set `LINEAR_API_KEY` and check the rest against your own setup. The example values are one person's:
+In `.env`, set at least:
 
-- `CLAUDE_CONFIG_DIR` and `CLAUDE_CMD` point to `~/.claude-work`. With a standard install, use `~/.claude` and plain `claude`.
-- `DEFAULT_REPO` is the repo new sessions start in, unless a project sets its own.
-- `TERMINAL_APP` is the app herdr runs in (Ghostty, iTerm, Terminal).
+- `LINEAR_API_KEY`, your own key. The canvas uses its owner's Linear name to tell which tickets are yours.
+- `DEFAULT_REPO`, the repo new sessions start in, unless a project sets its own folder.
+- `TERMINAL_APP`, the app herdr runs in (Ghostty, iTerm, Terminal).
+
+If your Claude config folder is not `~/.claude`, set `CLAUDE_CONFIG_DIR` to it and start `CLAUDE_CMD` with the same folder, so the canvas finds the sessions it starts. `.env.example` explains the optional settings, such as `SESSION_ENV` for extra environment in ticket sessions and `SCOPING_SKILL` and `TICKET_SKILL` for the scoping session.
 
 ### Share the wall with your sessions
 
@@ -58,7 +60,7 @@ If you use nvm, hooks may not find `node`; write the full path instead (`which n
 
 - Session list and status come from herdr's socket API (`agent.list`), polled every second.
 - A pane is matched to its transcript through the Claude process ID: `<CLAUDE_CONFIG_DIR>/sessions/<pid>.json` gives the session ID.
-- A session belongs to a ticket when its git branch or folder name contains the ticket identifier (for example `tre-161`).
+- A session belongs to a ticket when its git branch or folder name contains the ticket identifier (for example `abc-123`).
 - A pending question or permission prompt is not in the transcript until it is answered, so its choices are read from the terminal screen.
 - Input goes through herdr (`agent.prompt`, `agent.send_keys`). Starting a ticket creates a herdr worktree on the ticket's Linear branch name and runs `CLAUDE_CMD` there.
 - Layout, the wall, plans and cruise state are stored in `data/canvas.db`. Linear issues and blocked-by relations are re-fetched every two minutes.

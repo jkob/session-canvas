@@ -33,7 +33,7 @@ export function ProjectDialog({ project, defaultRepo, onClose }: { project: Proj
           Repo folder
           <input value={repoPath} placeholder={defaultRepo} onChange={(e) => setRepoPath(e.target.value)} autoFocus />
           <span className="hint">
-            Where new sessions for this project's tickets get their worktrees. Leave empty to use the default, {defaultRepo}.
+            Where new sessions for this project's tickets get their worktrees. {defaultRepo ? `Leave empty to use the default, ${defaultRepo}.` : 'Required: DEFAULT_REPO is not set in .env.'}
           </span>
         </label>
         {error && <p className="error">{error}</p>}

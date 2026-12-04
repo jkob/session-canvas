@@ -14,7 +14,7 @@ function Row({ pr, identifier }: { pr: PullRequest; identifier: string }) {
       {pr.merge ? <MergeBadge state={pr.merge.state} title={pr.merge.reason} /> : <GitHubIcon />}
       <span className="pr-title">{title.charAt(0).toUpperCase() + title.slice(1)}</span>
       <span className="pr-ref">
-        {pr.repo && pr.repo !== 'monorepo' ? `${pr.repo} ` : ''}#{pr.number ?? '?'}
+        {pr.repo ? `${pr.repo} ` : ''}#{pr.number ?? '?'}
       </span>
     </a>
   )

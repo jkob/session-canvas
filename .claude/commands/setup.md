@@ -18,9 +18,9 @@ Check, and report as a short list:
 Find what you can, then ask the rest, a few questions at a time:
 
 - **Claude config folder.** Default `~/.claude`. If `CLAUDE_CONFIG_DIR` is set in their environment, or more than one folder like `~/.claude*` holds a `sessions` folder, ask which one their everyday sessions use. Sessions the canvas starts must use the same folder, so `CLAUDE_CMD` is `claude` for `~/.claude` and `CLAUDE_CONFIG_DIR=<folder> claude` for any other.
-- **Default repo.** The repo new ticket sessions start in. Look for `~/staylive/monorepo` and propose it if it exists; otherwise ask where their clone is, and check that the folder exists and is a git repo.
+- **Default repo.** The repo new ticket sessions start in, unless a project sets its own folder. Ask which repo they work in most, and check that the folder exists and is a git repo.
 - **Terminal app.** The app herdr runs in, used by "Show in herdr". Check `/Applications` for Ghostty, iTerm and Terminal and offer the ones you find.
-- **Optional settings.** List them with their defaults from `.env.example` and ask whether to change any: cruise sessions at a time, review gate behaviour (`REVIEW_ASK`), minutes between usage checks, and model and effort for scoping. Most people keep the defaults.
+- **Optional settings.** List them with their defaults from `.env.example` and ask whether to change any: cruise sessions at a time, minutes between usage checks, model and effort for scoping, extra environment for ticket sessions (`SESSION_ENV`, for example a setting their own push or review hooks read), and skills for the scoping session (`SCOPING_SKILL` to guide the conversation, `TICKET_SKILL` to write each ticket). Most people keep the defaults and leave the rest empty.
 
 ## 3. Write .env and add the Linear key
 
@@ -54,4 +54,4 @@ The canvas starts ticket sessions in herdr worktrees under `~/.herdr/worktrees`.
 
 ## 7. Finish
 
-Summarise in a few lines: what was set, where (`.env`, the settings file and its backup), how to start the canvas again (`npm run dev` in this folder), and what cruise needs that you did not set up: the Claude in Chrome extension for the verifier, and the StayLive review plugin for the push gate in ticket sessions.
+Summarise in a few lines: what was set, where (`.env`, the settings file and its backup), how to start the canvas again (`npm run dev` in this folder), and what cruise needs that you did not set up: the Claude in Chrome extension for the verifier.
