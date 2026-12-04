@@ -1,0 +1,179 @@
+import { useState } from 'react'
+import type { Project, Session } from '../../shared'
+import { api } from './api'
+import { sessionTone, type TicketView } from './status'
+
+const RANK: Record<Session['status'], number> = { blocked: 0, done: 1, idle: 2, unknown: 3, working: 4 }
+const needsAttention = (session: Session) => session.status === 'blocked' || session.status === 'done'
+const byUrgency = (a: Session, b: Session) => RANK[a.status] - RANK[b.status] || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+
+function ago(timestamp: number | null): string {
+  if (!timestamp) return ''
+  const minutes = Math.max(0, Math.round((Date.now() - timestamp) / 60000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`
+  return `${Math.round(minutes / 60 / 24)}d ago`
+}
+
+const STATUS_TEXT: Record<Session['status'], string> = {
+  blocked: 'Asking you',
+  done: 'Finished, unread',
+  idle: 'Idle',
+  unknown: 'Starting',
+  working: 'Working',
+}
+
+interface Props {
+  views: TicketView[]
+  projects: Project[]
+  bossSessions: Session[]
+  selectedBossId: number | null
+  onOpenBoss: (projectId: number) => void
+  otherSessions: Session[]
+  selectedPaneId: string | null
+  onOpen: (ticketId: number | null, paneId: string) => void
+  onLocate: (ticketId: number) => void
+  onError: (err: Error) => void
+}
+
+function Row({
+  session,
+  title,
+  subtitle,
+  selected,
+  onOpen,
+  onLocate,
+  onError,
+}: {
+  session: Session
+  title: string
+  subtitle: string
+  selected: boolean
+  onOpen: () => void
+  onLocate?: () => void
+  onError: (err: Error) => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const tone = sessionTone(session)
+
+  const close = () => {
+    setClosing(true)
+    api('DELETE', `/sessions/${encodeURIComponent(session.paneId)}`)
+      .catch(onError)
+      .finally(() => {
+        setClosing(false)
+        setConfirming(false)
+      })
+  }
+
+  if (confirming) {
+    return (
+      <div className="session-row is-confirming">
+        <p>
+          Close the session for <strong>{title}</strong>? This stops Claude and closes its herdr pane. The worktree and branch stay.
+        </p>
+        <div className="confirm-actions">
+          <button className="danger" disabled={closing} onClick={close}>
+            {closing ? 'Closing…' : 'Close session'}
+          </button>
+          <button disabled={closing} onClick={() => setConfirming(false)}>
+            Keep
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className={`session-row is-${session.status}${needsAttention(session) ? ' needs-attention' : ''}${selected ? ' is-selected' : ''}`}>
+      <button className="session-open" onClick={onOpen} onDoubleClick={onLocate} title={onLocate ? 'Double-click to show the ticket on the canvas' : undefined}>
+        <span className={`dot tone-${tone.tone}`} />
+        <span className="session-text">
+          <span>{title}</span>
+          <small>
+            <b>{STATUS_TEXT[session.status]}</b>
+            {[ago(session.updatedAt), subtitle].filter(Boolean).map((part) => ` · ${part}`)}
+          </small>
+        </span>
+      </button>
+      <button className="session-close ghost" onClick={() => setConfirming(true)} aria-label={`Close session ${title}`} title="Close this session">
+        ✕
+      </button>
+    </div>
+  )
+}
+
+export function SessionList({ views, projects, bossSessions, selectedBossId, onOpenBoss, otherSessions, selectedPaneId, onOpen, onLocate, onError }: Props) {
+  const ticketSessions = views
+    .flatMap((view) => view.sessions.map((session) => ({ view, session })))
+    .sort((a, b) => byUrgency(a.session, b.session))
+  const others = [...otherSessions].sort(byUrgency)
+  const othersWaiting = others.filter(needsAttention).length
+  return (
+    <section className="other">
+      <h3>Project bosses</h3>
+      <p className="hint">One per project, for questions and direction.</p>
+      {projects.map((project) => {
+        const session = bossSessions.find((s) => s.bossProjectId === project.id)
+        return session ? (
+          <Row
+            key={project.id}
+            session={session}
+            title={project.name}
+            subtitle=""
+            selected={selectedBossId === project.id}
+            onOpen={() => onOpenBoss(project.id)}
+            onError={onError}
+          />
+        ) : (
+          <div key={project.id} className={`session-row is-off${selectedBossId === project.id ? ' is-selected' : ''}`}>
+            <button className="session-open" onClick={() => onOpenBoss(project.id)}>
+              <span className="dot" />
+              <span className="session-text">
+                <span>{project.name}</span>
+                <small>Not running</small>
+              </span>
+            </button>
+          </div>
+        )
+      })}
+
+      <h3 className="list-gap">Ticket sessions</h3>
+      <p className="hint">Sessions on a ticket's branch, the ones needing you first.</p>
+      {ticketSessions.map(({ view, session }) => (
+        <Row
+          key={`${view.ticket.id}:${session.paneId}`}
+          session={session}
+          title={`${session.verifierTicketId !== null ? 'Testing ' : ''}${view.ticket.identifier} ${view.ticket.title}`}
+          subtitle=""
+          selected={selectedPaneId === session.paneId}
+          onOpen={() => onOpen(view.ticket.id, session.paneId)}
+          onLocate={() => onLocate(view.ticket.id)}
+          onError={onError}
+        />
+      ))}
+      {!ticketSessions.length && <p className="hint">None yet. Start one from a ticket.</p>}
+
+      {otherSessions.length > 0 && (
+        <details className="other-sessions">
+          <summary>
+            Other sessions ({others.length}){othersWaiting > 0 && <b> · {othersWaiting} need you</b>}
+          </summary>
+          {others.map((session) => (
+            <Row
+              key={session.paneId}
+              session={session}
+              title={session.title || 'Untitled session'}
+              subtitle={session.cwd.split('/').slice(-2).join('/')}
+              selected={selectedPaneId === session.paneId}
+              onOpen={() => onOpen(null, session.paneId)}
+              onError={onError}
+            />
+          ))}
+        </details>
+      )}
+    </section>
+  )
+}

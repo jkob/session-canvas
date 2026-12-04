@@ -1,0 +1,251 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { Cruise, Edge, Lane, Project, Run, Ticket, WallEntry } from '../shared.ts'
+import { config } from './config.ts'
+
+fs.mkdirSync(config.dataDir, { recursive: true })
+const db = new DatabaseSync(path.join(config.dataDir, 'canvas.db'))
+
+db.exec(`
+  create table if not exists projects (
+    id integer primary key,
+    name text not null,
+    linearProjectId text,
+    linearUrl text,
+    repoPath text,
+    x real not null, y real not null, w real not null, h real not null,
+    syncedAt integer
+  );
+  create table if not exists tickets (
+    id integer primary key,
+    projectId integer not null references projects(id) on delete cascade,
+    linearId text not null,
+    identifier text not null,
+    title text not null,
+    url text not null,
+    branchName text,
+    stateName text not null,
+    stateType text not null,
+    assignee text,
+    x real not null, y real not null,
+    unique (projectId, linearId)
+  );
+  create table if not exists edges (
+    projectId integer not null references projects(id) on delete cascade,
+    blocker text not null,
+    blocked text not null,
+    primary key (projectId, blocker, blocked)
+  );
+  create table if not exists seen (
+    terminalId text primary key,
+    stateSeq integer not null,
+    at integer not null
+  );
+  create table if not exists wall (
+    id integer primary key,
+    projectId integer not null references projects(id) on delete cascade,
+    kind text not null,
+    question text,
+    answer text,
+    why text,
+    status text not null,
+    source text not null,
+    replacedBy integer,
+    createdAt integer not null,
+    updatedAt integer not null
+  );
+  create table if not exists wall_delivery (
+    sessionId text primary key,
+    at integer not null
+  );
+  create table if not exists bosses (
+    projectId integer primary key references projects(id) on delete cascade,
+    terminalId text,
+    sessionId text
+  );
+  create table if not exists plans (
+    projectId integer primary key references projects(id) on delete cascade,
+    status text not null,
+    body text not null,
+    updatedAt integer not null
+  );
+  create table if not exists cruise (
+    projectId integer not null references projects(id) on delete cascade,
+    scope text not null,
+    status text not null,
+    reason text,
+    startedAt integer not null,
+    primary key (projectId, scope)
+  );
+  create table if not exists runs (
+    ticketId integer primary key,
+    stage text not null,
+    attempts integer not null default 0,
+    rounds integer not null default 0,
+    verifierTerminalId text,
+    verdict text,
+    report text,
+    note text,
+    updatedAt integer not null
+  );
+  create table if not exists lanes (
+    projectId integer not null references projects(id) on delete cascade,
+    milestoneId text not null,
+    name text not null,
+    targetDate text,
+    sortOrder real not null,
+    y real not null default 0,
+    h real not null default 0,
+    primary key (projectId, milestoneId)
+  );
+`)
+db.exec('pragma foreign_keys = on')
+
+const ticketColumns = (db.prepare('pragma table_info(tickets)').all() as Array<{ name: string }>).map((c) => c.name)
+if (!ticketColumns.includes('milestoneId')) db.exec('alter table tickets add column milestoneId text')
+const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>).map((c) => c.name)
+if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
+if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
+if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
+
+const all = <T>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[]
+const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args)
+
+type TicketRow = Omit<Ticket, 'prs'> & { prs: string }
+const toTicket = (row: TicketRow): Ticket => ({ ...row, prs: JSON.parse(row.prs) })
+
+type RunRow = Omit<Run, 'report' | 'byCruise'> & { report: string | null; byCruise: number }
+
+export const store = {
+  cruises: () => all<Cruise>('select * from cruise'),
+  setCruise(projectId: number, scope: string, status: Cruise['status'] | null, reason: string | null = null) {
+    if (!status) return void run('delete from cruise where projectId = ? and scope = ?', projectId, scope)
+    run(
+      'insert into cruise (projectId, scope, status, reason, startedAt) values (?,?,?,?,?) on conflict (projectId, scope) do update set status = excluded.status, reason = excluded.reason',
+      projectId, scope, status, reason, Date.now(),
+    )
+  },
+  runs: () => all<RunRow>('select * from runs').map((row): Run => ({ ...row, byCruise: Boolean(row.byCruise), report: row.report ? JSON.parse(row.report) : null })),
+  run: (ticketId: number) => store.runs().find((item) => item.ticketId === ticketId),
+  saveRun(ticketId: number, patch: Partial<Omit<Run, 'ticketId' | 'updatedAt'>>) {
+    const current = store.run(ticketId)
+    const next = { stage: 'implementing', attempts: 0, rounds: 0, byCruise: false, testedSha: null, verifierTerminalId: null, verdict: null, report: null, note: null, ...current, ...patch }
+    run(
+      `insert into runs (ticketId, stage, attempts, rounds, byCruise, testedSha, verifierTerminalId, verdict, report, note, updatedAt) values (?,?,?,?,?,?,?,?,?,?,?)
+       on conflict (ticketId) do update set stage = excluded.stage, attempts = excluded.attempts, rounds = excluded.rounds, byCruise = excluded.byCruise, testedSha = excluded.testedSha,
+         verifierTerminalId = excluded.verifierTerminalId, verdict = excluded.verdict, report = excluded.report, note = excluded.note, updatedAt = excluded.updatedAt`,
+      ticketId, next.stage, next.attempts, next.rounds, next.byCruise ? 1 : 0, next.testedSha, next.verifierTerminalId, next.verdict, next.report ? JSON.stringify(next.report) : null, next.note, Date.now(),
+    )
+  },
+
+  plans: () => all<{ projectId: number; status: 'draft' | 'creating'; body: string; updatedAt: number }>('select * from plans'),
+  savePlan(projectId: number, status: 'draft' | 'creating', body?: string) {
+    if (body === undefined) return void run('update plans set status = ? where projectId = ?', status, projectId)
+    run(
+      'insert into plans (projectId, status, body, updatedAt) values (?,?,?,?) on conflict (projectId) do update set status = excluded.status, body = excluded.body, updatedAt = excluded.updatedAt',
+      projectId, status, body, Date.now(),
+    )
+  },
+  deletePlan: (projectId: number) => run('delete from plans where projectId = ?', projectId),
+
+  bosses: () => all<{ projectId: number; terminalId: string | null; sessionId: string | null }>('select * from bosses'),
+  setBoss(projectId: number, terminalId: string | null, sessionId: string | null) {
+    run(
+      'insert into bosses (projectId, terminalId, sessionId) values (?,?,?) on conflict (projectId) do update set terminalId = excluded.terminalId, sessionId = excluded.sessionId',
+      projectId, terminalId, sessionId,
+    )
+  },
+
+  wall: () => all<WallEntry>('select * from wall order by updatedAt desc'),
+  wallEntry: (id: number): WallEntry | undefined => all<WallEntry>('select * from wall where id = ?', id)[0],
+  addWallEntry(entry: Omit<WallEntry, 'id' | 'createdAt' | 'updatedAt'>, at = Date.now()): WallEntry {
+    const { lastInsertRowid } = run(
+      'insert into wall (projectId, kind, question, answer, why, status, source, replacedBy, createdAt, updatedAt) values (?,?,?,?,?,?,?,?,?,?)',
+      entry.projectId, entry.kind, entry.question, entry.answer, entry.why, entry.status, entry.source, entry.replacedBy, at, at,
+    )
+    return store.wallEntry(Number(lastInsertRowid))!
+  },
+  updateWallEntry(id: number, patch: Pick<WallEntry, 'question' | 'answer' | 'why' | 'status' | 'kind'>) {
+    run(
+      'update wall set question = ?, answer = ?, why = ?, status = ?, kind = ?, updatedAt = ? where id = ?',
+      patch.question, patch.answer, patch.why, patch.status, patch.kind, Date.now(), id,
+    )
+  },
+  deleteWallEntry: (id: number) => run('delete from wall where id = ? or replacedBy = ?', id, id),
+  wallDeliveredAt: (sessionId: string) => all<{ at: number }>('select at from wall_delivery where sessionId = ?', sessionId)[0]?.at ?? null,
+  setWallDelivered(sessionId: string, at: number) {
+    run('insert into wall_delivery (sessionId, at) values (?,?) on conflict (sessionId) do update set at = excluded.at', sessionId, at)
+    run('delete from wall_delivery where at < ?', at - 30 * 24 * 60 * 60 * 1000)
+  },
+
+  seen: () => new Map(all<{ terminalId: string; stateSeq: number }>('select terminalId, stateSeq from seen').map((r) => [r.terminalId, r.stateSeq])),
+  markSeen(terminalId: string, stateSeq: number) {
+    run('insert into seen (terminalId, stateSeq, at) values (?,?,?) on conflict (terminalId) do update set stateSeq = excluded.stateSeq, at = excluded.at', terminalId, stateSeq, Date.now())
+    run('delete from seen where at < ?', Date.now() - 30 * 24 * 60 * 60 * 1000)
+  },
+
+  projects: () => all<Project>('select * from projects order by id'),
+  project: (id: number) => all<Project>('select * from projects where id = ?', id)[0],
+  tickets: () => all<TicketRow>('select * from tickets order by id').map(toTicket),
+  ticket: (id: number): Ticket | undefined => all<TicketRow>('select * from tickets where id = ?', id).map(toTicket)[0],
+  projectTickets: (projectId: number) => all<TicketRow>('select * from tickets where projectId = ?', projectId).map(toTicket),
+  lanes: () => all<Lane>('select * from lanes order by projectId, sortOrder'),
+  projectLanes: (projectId: number) => all<Lane>('select * from lanes where projectId = ? order by sortOrder', projectId),
+
+  replaceLanes(projectId: number, lanes: Array<Omit<Lane, 'projectId'>>) {
+    run('delete from lanes where projectId = ?', projectId)
+    for (const lane of lanes) {
+      run(
+        'insert into lanes (projectId, milestoneId, name, targetDate, sortOrder, y, h) values (?,?,?,?,?,?,?)',
+        projectId, lane.milestoneId, lane.name, lane.targetDate, lane.sortOrder, lane.y, lane.h,
+      )
+    }
+  },
+  edges: () => all<Edge>('select * from edges'),
+
+  createProject(p: Omit<Project, 'id' | 'syncedAt'>): Project {
+    const { lastInsertRowid } = run(
+      'insert into projects (name, linearProjectId, linearUrl, repoPath, x, y, w, h) values (?,?,?,?,?,?,?,?)',
+      p.name, p.linearProjectId, p.linearUrl, p.repoPath, p.x, p.y, p.w, p.h,
+    )
+    return store.project(Number(lastInsertRowid))
+  },
+
+  updateProject(id: number, patch: Partial<Project>) {
+    const allowed = ['name', 'repoPath', 'x', 'y', 'w', 'h', 'syncedAt'] as const
+    for (const key of allowed) {
+      if (patch[key] !== undefined) run(`update projects set ${key} = ? where id = ?`, patch[key], id)
+    }
+  },
+
+  deleteProject: (id: number) => run('delete from projects where id = ?', id),
+
+  moveTicket: (id: number, x: number, y: number) => run('update tickets set x = ?, y = ? where id = ?', x, y, id),
+
+  upsertTicket(t: Omit<Ticket, 'id'>) {
+    run(
+      `insert into tickets (projectId, linearId, identifier, title, url, branchName, stateName, stateType, assignee, milestoneId, prs, x, y)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?)
+       on conflict (projectId, linearId) do update set
+         identifier = excluded.identifier, title = excluded.title, url = excluded.url,
+         branchName = excluded.branchName, stateName = excluded.stateName,
+         stateType = excluded.stateType, assignee = excluded.assignee,
+         milestoneId = excluded.milestoneId, prs = excluded.prs`,
+      t.projectId, t.linearId, t.identifier, t.title, t.url, t.branchName, t.stateName, t.stateType, t.assignee, t.milestoneId, JSON.stringify(t.prs), t.x, t.y,
+    )
+  },
+
+  removeTicketsNotIn(projectId: number, linearIds: string[]) {
+    for (const ticket of store.projectTickets(projectId)) {
+      if (!linearIds.includes(ticket.linearId)) run('delete from tickets where id = ?', ticket.id)
+    }
+  },
+
+  replaceEdges(projectId: number, edges: Array<Omit<Edge, 'projectId'>>) {
+    run('delete from edges where projectId = ?', projectId)
+    for (const edge of edges) {
+      run('insert or ignore into edges (projectId, blocker, blocked) values (?,?,?)', projectId, edge.blocker, edge.blocked)
+    }
+  },
+}
