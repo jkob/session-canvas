@@ -6,7 +6,6 @@ import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
 import { mergeReadiness } from './github.ts'
-import { sourceOf } from './sources/index.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 const SETTLE_MS = 90 * 1000
@@ -30,9 +29,7 @@ interface State {
   lanes: Array<{ projectId: number; milestoneId: string; sortOrder: number }>
   cruises: Cruise[]
   runs: Run[]
-  /** Your name in the ticket source, compared with assignees; meIn gives it per project when sources differ. */
   me: string | null
-  meIn?: (projectId: number) => string | null
 }
 
 const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
@@ -96,7 +93,7 @@ export function plan(state: State): Action[] {
       }
       if (implementers(ticket, state.sessions).length || openBlockers(ticket).length || !settled) continue
       if (run?.stage === 'needs-you') continue
-      const mine = !ticket.assignee || ticket.assignee === (state.meIn?.(ticket.projectId) ?? state.me)
+      const mine = !ticket.assignee || ticket.assignee === state.me
       const untouched = ticket.stateType === 'backlog' || ticket.stateType === 'unstarted'
       if (!mine || (!untouched && !run?.attempts)) continue
       if (run && run.attempts >= MAX_ATTEMPTS) {
@@ -119,14 +116,12 @@ export function writeVerifierPrompt(ticket: Ticket): string {
   fs.rmSync(shots, { recursive: true, force: true })
   fs.mkdirSync(shots, { recursive: true })
   const file = path.join(config.dataDir, `verify-prompt-${ticket.id}.md`)
-  const words = sourceOf(store.project(ticket.projectId)).words
-  const request = words.name === 'GitLab' ? 'merge request' : 'pull request'
   fs.writeFileSync(
     file,
-    `You are the verifier for ${words.name} issue ${ticket.identifier} "${ticket.title}" (${ticket.url}). Another session wrote the code in this folder and opened a ${request}. Your only job is to check, by actually using the feature, that it does what the issue asks. You did not write this code: judge it against the issue, not against how it was built.
+    `You are the verifier for Linear issue ${ticket.identifier} "${ticket.title}" (${ticket.url}). Another session wrote the code in this folder and opened a pull request. Your only job is to check, by actually using the feature, that it does what the issue asks. You did not write this code: judge it against the issue, not against how it was built.
 
 Steps:
-1. ${words.readIssue(ticket)} List its acceptance criteria. If it has none, derive them from what the issue asks for. If you cannot tell what to check, stop and report "unsure" with your question.
+1. Read the issue in Linear and list its acceptance criteria. If it has none, derive them from what the issue asks for. If you cannot tell what to check, stop and report "unsure" with your question.
 2. Start what you need from this folder with the repo's own dev command (see CLAUDE.md and README; ports are fixed, so stop anything you started when you are done).
 3. Use the feature the way a person would. For anything with a screen, drive it in Chrome with the browser tools: click, type, look at the result. For work with no screen (a table, an API route, a worker), check it directly: run the query, call the route, trigger the job.
 4. Take a screenshot for each criterion you check in the browser and save it into ${shellPath(shots)} with a short file name.
@@ -136,7 +131,7 @@ When you are done, write a JSON file and report it:
   {"verdict": "pass" | "fail" | "unsure", "summary": "one or two sentences", "criteria": [{"text": "the criterion", "result": "pass" | "fail" | "skipped", "note": "what you did and saw", "screenshot": "file name in the screenshot folder, if any"}]}
   node ${CLI} verdict <path to the JSON file>
 Use "pass" only when every criterion you could check passed and none that matters was skipped. Use "unsure" when you could not check, and put your question in the summary.
-After reporting, also post the same result as a comment on the ${request} ${words.prComment}, stop anything you started, and end your turn.`,
+After reporting, also post the same result as a comment on the pull request with gh pr comment, stop anything you started, and end your turn.`,
   )
   return file
 }

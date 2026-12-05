@@ -1,6 +1,6 @@
 # Session Canvas
 
-A canvas over the Claude Code sessions running in herdr. Project areas come from Linear projects or from the issues of a GitHub or GitLab repository, each ticket shows the status of its session, and clicking a ticket opens the conversation in a sidebar where you can write to it.
+A canvas over the Claude Code sessions running in herdr. Project areas come from Linear projects, each ticket shows the status of its session, and clicking a ticket opens the conversation in a sidebar where you can write to it.
 
 It runs on your own machine and controls your own sessions: it types into them, answers their prompts and starts new ones. The server has no login and listens on 127.0.0.1 only, so don't expose it on a network. To share it, everyone runs their own copy.
 
@@ -10,10 +10,7 @@ It runs on your own machine and controls your own sessions: it types into them, 
 - Node 22 or newer (the server uses the built-in `node:sqlite`).
 - [herdr](https://github.com/herdrdev/herdr), running. The canvas talks to its socket at `~/.config/herdr/herdr.sock` (on Windows, the named pipe for `%APPDATA%\herdr\herdr.sock`).
 - Claude Code.
-- Where your tickets live, one or more of:
-  - Linear: a personal API key (Linear › Settings › Security & access › Personal API keys).
-  - GitHub issues: the [gh CLI](https://cli.github.com), signed in with `gh auth login`.
-  - GitLab issues: a personal access token with the `read_api` scope, for private projects.
+- A personal Linear API key: Linear › Settings › Security & access › Personal API keys.
 - For cruise: the Claude in Chrome extension (the verifier tests features in Chrome).
 
 ## Set up
@@ -28,8 +25,7 @@ npm run dev            # http://127.0.0.1:4300
 
 In `.env`, set at least:
 
-- `LINEAR_API_KEY`, your own key, if you use Linear. The canvas uses its owner's Linear name to tell which tickets are yours.
-- `GITLAB_TOKEN`, if you use private GitLab projects, and `GITLAB_HOST` for a self-hosted GitLab. GitHub needs nothing in `.env`: it goes through `gh` (set `GITHUB_HOST` for GitHub Enterprise).
+- `LINEAR_API_KEY`, your own key. The canvas uses its owner's Linear name to tell which tickets are yours.
 - `DEFAULT_REPO`, the repo new sessions start in, unless a project sets its own folder.
 - `TERMINAL_APP`, the app herdr runs in (Ghostty, iTerm, Terminal). macOS only; leave it empty on Windows.
 
@@ -64,22 +60,9 @@ Everything works the same as on macOS, with these differences:
 - Windows has no foreground process group, so when herdr does not report Claude's process ID, a pane is matched to the newest running Claude session started in the same folder.
 - `.gitattributes` keeps LF line endings, so the repo checks out the same as on the Mac.
 
-### GitHub and GitLab projects
-
-Linear projects appear by themselves. A GitHub or GitLab project is added by hand: click **Add project**, choose GitHub or GitLab and name the repository (`owner/repo`, `group/subgroup/project`, or its address).
-
-- **Tickets** are the repository's open issues, plus issues closed in the last 30 days. Give a **label** to take only the issues with that label, when one repository holds several projects.
-- **Identifiers.** Issue #12 shows as `SC-12`, with a prefix made from the repository name (initials of `session-canvas`), or one you set. Sessions for it start on the branch `sc-12`, the same way Linear tickets start on their branch name.
-- **Lanes** are the milestones of the issues, ordered by due date.
-- **Blocked-by** comes from GitHub's issue dependencies and from GitLab's "blocks" and "is blocked by" links (GitLab offers those on paid plans).
-- **Pull requests.** On GitHub, a pull request belongs to an issue when it says `Closes #12` (or `Fixes`, `Resolves`), or its branch is named after the ticket (`sc-12`, or `12-title` as `gh issue develop` makes it). On GitLab, the issue's related merge requests are used, with their merge status. Sessions the canvas starts are told to write `Closes #12`.
-- **States.** An open issue is "Open", or "In review" once it has an open pull request; a closed one is "Done", or "Not planned". Cruise starts open issues without a pull request that are assigned to you (your gh login or GitLab username) or to nobody.
-- Scoping a project from its spec, and the "Approve and create" step, work for Linear projects only so far.
-- **Settings** on a project's area changes its label, prefix and repo folder, or removes it from the canvas. Nothing is ever written to GitHub or GitLab by the canvas itself.
-
 ## What it does
 
-- **Canvas.** One area per started or planned Linear project you lead or are a member of, and per GitHub or GitLab project you added. Tickets are coloured by their session's status: red is waiting for you, green is working.
+- **Canvas.** One area per started or planned Linear project you lead or are a member of. Tickets are coloured by their session's status: red is waiting for you, green is working.
 - **Sidebar.** The session's conversation and an input. When a session asks a question or wants permission, its choices show as buttons.
 - **The wall.** Decisions (with a why), reminders and open questions per project, shown left of the project. Sessions get them through the hooks above and can post with `bin/wall.mjs ask|propose`. Their suggestions need your confirmation before they are shared.
 - **Project boss.** One Claude session per project, started in the repo root. It is the project's knowledge base and where you discuss direction; it does not implement tickets.
@@ -94,6 +77,5 @@ Linear projects appear by themselves. A GitHub or GitLab project is added by han
 - A session belongs to a ticket when its git branch or folder name contains the ticket identifier (for example `abc-123`).
 - A pending question or permission prompt is not in the transcript until it is answered, so its choices are read from the terminal screen.
 - Input goes through herdr (`agent.prompt`, `agent.send_keys`). Starting a ticket creates a herdr worktree on the ticket's Linear branch name and runs `CLAUDE_CMD` there.
-- Ticket sources are in `server/sources/`: one module each for Linear, GitHub and GitLab, behind the interface in `types.ts`. Syncing and layout are shared.
-- Layout, the wall, plans and cruise state are stored in `data/canvas.db`. Issues and blocked-by relations are re-fetched every two minutes. GitHub is read through `gh api` (REST), GitLab through its REST API.
+- Layout, the wall, plans and cruise state are stored in `data/canvas.db`. Linear issues and blocked-by relations are re-fetched every two minutes.
 - `data/` and `.env` are not committed.

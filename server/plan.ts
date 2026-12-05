@@ -3,7 +3,7 @@ import type { Plan } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
-import { layoutDraft, separateAreas } from './layout.ts'
+import { layoutDraft, separateAreas } from './linear.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 

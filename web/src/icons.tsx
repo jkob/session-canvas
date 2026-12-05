@@ -1,4 +1,3 @@
-import type { SourceKind } from '../../shared'
 export const GitHubIcon = () => (
   <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
     <path
@@ -7,16 +6,6 @@ export const GitHubIcon = () => (
     />
   </svg>
 )
-
-export const GitLabIcon = () => (
-  <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-    <path fill="currentColor" d="M8 14.6 10.9 5.6H5.1L8 14.6ZM8 14.6 5.1 5.6H1.1L8 14.6ZM1.1 5.6.2 8.4c-.1.3 0 .5.2.7L8 14.6 1.1 5.6ZM1.1 5.6h4L3.4.3c-.1-.3-.5-.3-.6 0L1.1 5.6ZM8 14.6l2.9-9h4L8 14.6ZM14.9 5.6l.9 2.8c.1.3 0 .5-.2.7L8 14.6l6.9-9ZM14.9 5.6h-4L12.6.3c.1-.3.5-.3.6 0l1.7 5.3Z" />
-  </svg>
-)
-
-/** The mark of a ticket source. */
-export const SourceIcon = ({ source }: { source?: SourceKind }) =>
-  source === 'github' ? <GitHubIcon /> : source === 'gitlab' ? <GitLabIcon /> : <LinearIcon />
 
 export const LinearIcon = () => (
   <svg className="icon" viewBox="0 0 100 100" aria-hidden="true">
@@ -37,14 +26,11 @@ const MARK: Record<MergeState, JSX.Element> = {
   pending: <path d="M6 3.4v2.9l1.8 1.1" />,
 }
 
-/** Returns true for a GitLab merge request address, which shows the GitLab mark instead of GitHub's. */
-export const isMergeRequest = (url?: string) => Boolean(url && /\/-\/merge_requests\/\d+/.test(url))
-
-/** GitHub (or GitLab) mark with a corner badge showing whether a pull request can be merged. */
-export function MergeBadge({ state, title, url }: { state: MergeState; title: string; url?: string }) {
+/** GitHub mark with a corner badge showing whether a pull request can be merged. */
+export function MergeBadge({ state, title }: { state: MergeState; title: string }) {
   return (
     <span className={`merge-badge merge-${state}`} title={title} role="img" aria-label={title}>
-      {isMergeRequest(url) ? <GitLabIcon /> : <GitHubIcon />}
+      <GitHubIcon />
       <svg className="merge-mark" viewBox="0 0 12 12" aria-hidden="true">
         <circle cx="6" cy="6" r="6" />
         {MARK[state]}
