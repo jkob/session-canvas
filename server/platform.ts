@@ -31,11 +31,16 @@ export function socketEndpoint(socketPath: string): string {
  */
 export const shellPath = (file: string) => (isWindows ? file.replace(/\\/g, '/') : file)
 
-/** The folder herdr keeps worktrees in, where short-lived sessions such as the usage check start. */
+/**
+ * The folder herdr keeps worktrees in, where short-lived sessions such as the usage check start. On Windows it is
+ * created when missing instead of falling back to the home folder: Claude trusts a home folder for one session only,
+ * so every session started there would stop at the "trust this folder" question.
+ */
 export function worktreesDir(): string {
   if (!isWindows) return os.homedir() + '/.herdr/worktrees'
   const dir = path.join(os.homedir(), '.herdr', 'worktrees')
-  return fs.existsSync(dir) ? dir : os.homedir()
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
 }
 
 /** Brings the terminal app herdr runs in to the front. Only macOS has a way to do this. */
@@ -43,8 +48,11 @@ export function focusTerminalApp(app: string | null, run: (file: string, args: s
   if (app && process.platform === 'darwin') run('open', ['-a', app])
 }
 
-/** True when a line of the screen shows Claude's input prompt. Windows terminals may draw it as ">" instead of "❯". */
-export const promptReady = isWindows ? /^\s*[❯>]/m : /^❯/m
+/**
+ * True when a line of the screen shows Claude's input prompt. Windows terminals may draw it as ">" instead of "❯".
+ * The prompt starts at the left edge: an indented "❯" is the cursor of a menu, such as "trust this folder".
+ */
+export const promptReady = isWindows ? /^[❯>]/m : /^❯/m
 
 /** One word of a Claude command line: typed as is, quoted, or the contents of a file. */
 export type Word = string | { quote: string } | { fileContents: string }

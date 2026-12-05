@@ -12,9 +12,9 @@ export const isUsageProbe = (workspaceId: string) => workspaceId === probeWorksp
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
-/** Returns when a reset written like "11:10pm" or "Dec 5 at 7pm" happens next after now, in local time. */
+/** Returns when a reset written like "11:10pm", "Dec 5 at 7pm" or "Dec 12, 12pm" happens next after now, in local time. */
 export function resetTime(resets: string, now: number): number | null {
-  const match = resets.toLowerCase().match(/^(?:([a-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s*\d{4})?\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/)
+  const match = resets.toLowerCase().match(/^(?:([a-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s*\d{4})?(?:\s+at\s+|,\s*))?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/)
   if (!match) return null
   const [, month, day, hour, minute, half] = match
   const at = new Date(now)
@@ -51,12 +51,15 @@ async function screen(pane: string, until: RegExp, timeoutMs: number): Promise<s
 /** Opens a short-lived Claude session, runs /usage in it and keeps what it shows. */
 export async function refreshUsage(): Promise<boolean> {
   if (probeWorkspace) return false
-  const created = await herdr('workspace.create', { cwd: worktreesDir(), label: 'Usage check', focus: false })
+  const cwd = worktreesDir()
+  const created = await herdr('workspace.create', { cwd, label: 'Usage check', focus: false })
   probeWorkspace = created.root_pane.workspace_id
   try {
     const pane = created.root_pane.pane_id
     await herdr('pane.send_input', { pane_id: pane, text: claudeCommandLine({ env: [], command: config.claudeCmd, args: [] }, config.dataDir), keys: ['enter'] })
-    await screen(pane, promptReady, 40000)
+    const started = await screen(pane, new RegExp(`${promptReady.source}|trust this folder`, 'm'), 40000)
+    if (!promptReady.test(started))
+      throw new Error(`Claude asks whether to trust ${cwd}: run claude there once and choose "Yes, I trust this folder"`)
     await herdr('pane.send_input', { pane_id: pane, text: '/usage', keys: ['enter'] })
     await screen(pane, /% used/, 20000)
     await wait(2500)
