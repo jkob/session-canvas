@@ -4,7 +4,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
+import type { BoardState, ClientMessage, Project, ServerMessage, Session, SourceKind, Ticket } from '../shared.ts'
 import { PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
 import { config, expand, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
@@ -12,7 +12,10 @@ import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
-import { fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
+import { layoutProject } from './layout.ts'
+import { meIn, sessionPrompt, sourceOf, syncProject } from './sources/index.ts'
+import { myActiveProjects } from './sources/linear.ts'
+import { defaultTicketKey, normalizeRepo, parseRepo, validTicketKey } from './sources/repo.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
 import { readFrom } from './transcript.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
@@ -47,10 +50,14 @@ const send = (client: Client, message: ServerMessage) => {
 }
 const broadcast = (message: ServerMessage) => clients.forEach((client) => send(client, message))
 
-const board = (): BoardState => ({
-  projects: store.projects(),
+const board = (): BoardState => {
+  const projects = store.projects()
+  const sourceOfProject = new Map(projects.map((p) => [p.id, p.source]))
+  return {
+  projects,
   tickets: store.tickets().map((ticket) => ({
     ...ticket,
+    source: sourceOfProject.get(ticket.projectId),
     prs: ticket.prs.map((pr) => ({ ...pr, merge: mergeReadiness(pr.url) })),
   })),
   edges: store.edges(),
@@ -63,7 +70,9 @@ const board = (): BoardState => ({
   plans: plans(),
   defaultRepo: config.defaultRepo,
   linearConfigured: Boolean(config.linearApiKey),
-})
+  gitlabConfigured: Boolean(config.gitlabToken),
+  }
+}
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
 async function pollSessions() {
@@ -111,36 +120,80 @@ function pushTranscript(client: Client) {
 
 let syncing: Promise<void> | null = null
 
-async function syncOnce() {
-  if (!config.linearApiKey) throw new HttpError(400, 'LINEAR_API_KEY is not set in .env')
+const newAreaY = () => Math.max(40, ...store.projects().map((p) => p.y + p.h + 80))
+
+/** Adds the Linear projects you lead or are a member of and removes the ones you left; GitHub and GitLab projects are added by hand. */
+async function syncLinearProjects() {
   const wanted = await myActiveProjects()
   const wantedIds = new Set(wanted.map((p) => p.id))
   for (const area of store.projects()) {
-    if (!area.linearProjectId || !wantedIds.has(area.linearProjectId)) store.deleteProject(area.id)
+    if (area.source === 'linear' && (!area.linearProjectId || !wantedIds.has(area.linearProjectId))) store.deleteProject(area.id)
   }
   for (const linear of wanted) {
-    const areas = store.projects()
     const area =
-      areas.find((p) => p.linearProjectId === linear.id) ??
+      store.projects().find((p) => p.linearProjectId === linear.id) ??
       store.createProject({
         name: linear.name,
+        source: 'linear',
         linearProjectId: linear.id,
         linearUrl: linear.url,
+        sourceRef: null,
+        sourceLabel: null,
+        ticketKey: null,
         repoPath: null,
         x: 40,
-        y: Math.max(40, ...areas.map((p) => p.y + p.h + 80)),
+        y: newAreaY(),
         w: 560,
         h: 320,
       })
     store.updateProject(area.id, { name: linear.name })
+  }
+}
+
+async function syncOnce() {
+  const others = store.projects().filter((p) => p.source !== 'linear')
+  if (!config.linearApiKey && !others.length) throw new HttpError(400, 'LINEAR_API_KEY is not set in .env, and no GitHub or GitLab project has been added')
+  // A Linear outage must not stop GitHub and GitLab projects from syncing, so its error is reported at the end.
+  const linearError = config.linearApiKey ? await syncLinearProjects().then(() => null, (err: Error) => err) : null
+  for (const area of store.projects()) {
+    if (area.source === 'linear' && linearError) continue
     try {
       await syncProject(area.id)
     } catch (err) {
-      console.error(`Linear sync failed for "${linear.name}":`, (err as Error).message)
+      console.error(`${sourceOf(area).words.name} sync failed for "${area.name}":`, (err as Error).message)
     }
   }
   broadcastBoard()
   refreshPullRequests()
+  if (linearError) throw linearError
+}
+
+/** Checks what the add-project form sent and returns the new project's source fields. */
+function newRepoProject(body: any): Pick<Project, 'name' | 'source' | 'sourceRef' | 'sourceLabel' | 'ticketKey' | 'repoPath'> {
+  const source = body.source as SourceKind
+  if (source !== 'github' && source !== 'gitlab') throw new HttpError(400, 'Choose GitHub or GitLab')
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  let sourceRef
+  try {
+    sourceRef = normalizeRepo(source, String(body.repo ?? ''), source === 'github' ? config.githubHost : config.gitlabHost)
+  } catch (err) {
+    throw new HttpError(400, (err as Error).message)
+  }
+  const ticketKey = text(body.ticketKey)?.toUpperCase() ?? null
+  if (ticketKey && !validTicketKey(ticketKey)) throw new HttpError(400, 'The ticket prefix must be 2 to 10 letters, for example APP')
+  if (store.projects().some((p) => p.sourceRef === sourceRef && (p.sourceLabel ?? null) === text(body.label))) {
+    throw new HttpError(409, 'This repository is already on the canvas with the same label')
+  }
+  const label = text(body.label)
+  const repo = parseRepo(sourceRef)
+  return {
+    name: text(body.name) ?? (label ? `${repo.name} · ${label}` : repo.name),
+    source,
+    sourceRef,
+    sourceLabel: label,
+    ticketKey: ticketKey ?? defaultTicketKey(repo.name, source === 'github' ? 'GH' : 'GL'),
+    repoPath: text(body.repoPath),
+  }
 }
 
 function refreshPullRequests() {
@@ -169,16 +222,13 @@ function testableCommit(ticket: Ticket, cwd: string): { sha: string } | { proble
   return { sha }
 }
 
-function implementPrompt(ticketId: number, template = config.startPrompt) {
+function implementPrompt(ticketId: number, byCruise = false) {
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
-  return template
-    .replaceAll('{identifier}', ticket.identifier)
-    .replaceAll('{title}', ticket.title)
-    .replaceAll('{url}', ticket.url)
+  return sessionPrompt(store.project(ticket.projectId), ticket, byCruise ? config.cruisePrompt : config.startPrompt, byCruise)
 }
 
-async function startTicketSession(ticketId: number, implement: boolean, promptTemplate = config.startPrompt) {
+async function startTicketSession(ticketId: number, implement: boolean, byCruise = false) {
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
   const project = store.project(ticket.projectId)
@@ -204,7 +254,7 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
     text: claudeCommandLine(
-      { env: [config.sessionEnv], command: config.claudeCmd, args: implement ? [{ quote: implementPrompt(ticketId, promptTemplate) }] : [] },
+      { env: [config.sessionEnv], command: config.claudeCmd, args: implement ? [{ quote: implementPrompt(ticketId, byCruise) }] : [] },
       config.dataDir,
     ),
     keys: ['enter'],
@@ -218,6 +268,7 @@ async function startVerifier(ticketId: number) {
   const project = store.project(ticket.projectId)
   const repo = projectRepo(project.repoPath)
   const author = implementers(ticket, sessions)[0]
+  if (project.source === 'gitlab') await syncProject(project.id).catch(() => {})
   await refreshReadiness(ticket.prs.map((pr) => pr.url))
   let pane
   let commit = author ? testableCommit(ticket, author.cwd) : null
@@ -264,7 +315,7 @@ async function perform(action: Action) {
     case 'start': {
       const attempts = (store.run(action.ticket.id)?.attempts ?? 0) + 1
       store.saveRun(action.ticket.id, { stage: 'implementing', attempts, byCruise: true })
-      await startTicketSession(action.ticket.id, true, config.cruisePrompt)
+      await startTicketSession(action.ticket.id, true, true)
       return
     }
     case 'queue':
@@ -295,7 +346,8 @@ async function cruiseTick() {
       lanes: store.lanes(),
       cruises: store.cruises(),
       runs: store.runs(),
-      me: viewer.name,
+      me: null,
+      meIn,
     })
     for (const action of actions) {
       await perform(action).catch((err) => {
@@ -478,16 +530,53 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     case 'POST sync':
       await syncAll()
       return { ok: true }
-    case 'PATCH projects/:id':
-      store.updateProject(Number(id), {
+    case 'POST projects': {
+      const fields = newRepoProject(body)
+      const project = store.createProject({ ...fields, linearProjectId: null, linearUrl: null, x: 40, y: newAreaY(), w: 560, h: 320 })
+      try {
+        await syncProject(project.id)
+      } catch (err) {
+        store.deleteProject(project.id)
+        throw new HttpError(400, (err as Error).message)
+      }
+      broadcastBoard()
+      refreshPullRequests()
+      return store.project(project.id)
+    }
+    case 'PATCH projects/:id': {
+      const project = store.project(Number(id))
+      if (!project) throw new HttpError(404, 'Project not found')
+      const text = (value: unknown) => (value === undefined ? undefined : typeof value === 'string' && value.trim() ? value.trim() : null)
+      const key = text(body.ticketKey)
+      const filters = project.source === 'linear' ? {} : { sourceLabel: text(body.label), ticketKey: key ? key.toUpperCase() : key }
+      if (filters.ticketKey !== undefined && filters.ticketKey !== null && !validTicketKey(filters.ticketKey)) {
+        throw new HttpError(400, 'The ticket prefix must be 2 to 10 letters, for example APP')
+      }
+      const name = project.source === 'linear' ? undefined : text(body.name) ?? undefined
+      store.updateProject(project.id, {
+        name,
         repoPath: body.repoPath === undefined ? undefined : body.repoPath?.trim() || null,
+        sourceLabel: filters.sourceLabel,
+        // An empty prefix goes back to the one made from the repository name.
+        ticketKey: filters.ticketKey === null ? defaultTicketKey(parseRepo(project.sourceRef!).name, project.source === 'github' ? 'GH' : 'GL') : filters.ticketKey,
         x: body.x,
         y: body.y,
         w: body.w,
         h: body.h,
       })
+      const changed = (filters.sourceLabel !== undefined && filters.sourceLabel !== project.sourceLabel) || (filters.ticketKey !== undefined && filters.ticketKey !== project.ticketKey)
+      if (changed) await syncProject(project.id).catch((err) => console.error(`Sync failed for "${project.name}":`, err.message))
       broadcastBoard()
-      return store.project(Number(id))
+      return store.project(project.id)
+    }
+    case 'DELETE projects/:id': {
+      const project = store.project(Number(id))
+      if (!project) throw new HttpError(404, 'Project not found')
+      if (project.source === 'linear') throw new HttpError(400, 'Linear projects follow your Linear membership; leave the project in Linear to remove it')
+      store.deleteProject(project.id)
+      broadcastBoard()
+      return { ok: true }
+    }
     case 'POST projects/:id/cruise': {
       const scope = typeof body.scope === 'string' ? body.scope : PROJECT_SCOPE
       if (!store.project(Number(id))) throw new HttpError(404, 'Project not found')
@@ -546,6 +635,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return { ok: true }
     }
     case 'POST projects/:id/scope': {
+      if (store.project(Number(id))?.source !== 'linear') throw new HttpError(400, 'Scoping from a spec works for Linear projects only so far')
       const started = await startBoss(Number(id), true)
       pollSessions()
       return started
@@ -580,10 +670,12 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       store.moveTicket(Number(id), Number(body.x), Number(body.y))
       broadcastBoard()
       return { ok: true }
+    case 'GET tickets/:id/issue':
     case 'GET tickets/:id/linear': {
       const ticket = store.ticket(Number(id))
       if (!ticket) throw new HttpError(404, 'Ticket not found')
-      return fetchIssueDetail(ticket.linearId)
+      const project = store.project(ticket.projectId)
+      return sourceOf(project).detail(project, ticket)
     }
     case 'POST tickets/:id/start': {
       const started = await startTicketSession(Number(id), body.implement !== false)
@@ -697,9 +789,12 @@ server.on('upgrade', (req, socket, head) => {
 await pollSessions()
 setInterval(pollSessions, 1000)
 setInterval(() => clients.forEach(pushTranscript), 600)
-const backgroundSync = () => syncAll().catch((err) => console.error('Linear sync failed:', err.message))
+const backgroundSync = () => {
+  if (!config.linearApiKey && !store.projects().some((p) => p.source !== 'linear')) return
+  syncAll().catch((err) => console.error('Sync failed:', err.message))
+}
 setInterval(backgroundSync, SYNC_EVERY_MS)
-if (config.linearApiKey) backgroundSync()
+backgroundSync()
 refreshPullRequests()
 setInterval(refreshPullRequests, 60 * 1000)
 setInterval(cruiseTick, 5000)
@@ -711,5 +806,5 @@ if (config.usageEveryMs > 0) {
 
 server.listen(config.port, '127.0.0.1', () => {
   console.log(`session-canvas server on http://127.0.0.1:${config.port}`)
-  if (!config.linearApiKey) console.log('LINEAR_API_KEY is not set: Linear import is off')
+  if (!config.linearApiKey) console.log('LINEAR_API_KEY is not set: Linear import is off (GitHub and GitLab projects still sync)')
 })

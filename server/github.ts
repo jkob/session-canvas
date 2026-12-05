@@ -67,6 +67,11 @@ function view(url: string): Promise<MergeReadiness | null> {
 
 export const mergeReadiness = (url: string) => readiness.get(url)
 
+/** Stores what another forge (GitLab) reported about a merge request, so it counts like a GitHub pull request. */
+export function recordReadiness(url: string, verdict: MergeReadiness): void {
+  readiness.set(url, verdict)
+}
+
 /** Asks GitHub whether each pull request can be merged, and returns true when anything changed. */
 export async function refreshReadiness(urls: string[]): Promise<boolean> {
   const settled = (url: string) => ['merged', 'closed'].includes(readiness.get(url)?.state ?? '')

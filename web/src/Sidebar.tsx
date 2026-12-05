@@ -1,11 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { modelLabel, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
+import { modelLabel, projectUrl, SOURCE_NAMES, type Lane, type Project, type Session, type SourceKind, type TranscriptItem, type WallEntry } from '../../shared'
 import { BossOverview } from './BossOverview'
 import { api, ApiError } from './api'
 import { loadDraft, saveDraft } from './drafts'
-import { LinearIcon } from './icons'
+import { SourceIcon } from './icons'
 import { LinearTab } from './LinearTab'
 import { PullRequests } from './PullRequests'
 import { reflow, screenOptions } from './screen'
@@ -104,6 +104,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const subjectId = view ? `t${view.ticket.id}` : boss ? `b${boss.project.id}` : null
   useEffect(() => setTab('session'), [subjectId, sessionTabSignal])
   const showLinear = Boolean(view || boss) && tab === 'linear'
+  const source: SourceKind = view?.ticket.source ?? boss?.project.source ?? 'linear'
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault()
@@ -281,10 +282,10 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         {tone && <span className={`pill tone-${tone.tone}`}>{tone.label}</span>}
         {session && <span className="path" title={session.cwd}>{session.cwd.split(/[\\/]/).slice(-2).join('/')}</span>}
         <span className="spacer" />
-        {(view || boss?.project.linearUrl) && (
-          <a className="button" href={view ? view.ticket.url : boss!.project.linearUrl!} target="_blank" rel="noreferrer">
-            <LinearIcon />
-            Open in Linear
+        {(view || (boss && projectUrl(boss.project))) && (
+          <a className="button" href={view ? view.ticket.url : projectUrl(boss!.project)!} target="_blank" rel="noreferrer">
+            <SourceIcon source={source} />
+            Open in {SOURCE_NAMES[source]}
           </a>
         )}
         {session && (
@@ -301,7 +302,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
             Session
           </button>
           <button className={tab === 'linear' ? 'is-active' : ''} onClick={() => setTab('linear')}>
-            <LinearIcon /> Linear ticket
+            <SourceIcon source={source} /> {SOURCE_NAMES[source]} ticket
           </button>
         </nav>
       )}
