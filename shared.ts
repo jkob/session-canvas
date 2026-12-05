@@ -17,23 +17,11 @@ export interface Session {
   verifierTicketId: number | null
 }
 
-/** Where a project's tickets come from. */
-export type SourceKind = 'linear' | 'github' | 'gitlab'
-
-export const SOURCE_NAMES: Record<SourceKind, string> = { linear: 'Linear', github: 'GitHub', gitlab: 'GitLab' }
-
 export interface Project {
   id: number
   name: string
-  source: SourceKind
   linearProjectId: string | null
   linearUrl: string | null
-  /** For GitHub and GitLab: the repository's web address, for example https://github.com/owner/repo. */
-  sourceRef: string | null
-  /** For GitHub and GitLab: only issues with this label belong to the project. */
-  sourceLabel: string | null
-  /** For GitHub and GitLab: the prefix of ticket identifiers, for example SC in SC-12. */
-  ticketKey: string | null
   repoPath: string | null
   x: number
   y: number
@@ -71,7 +59,6 @@ export interface Lane {
 export interface Ticket {
   id: number
   projectId: number
-  /** The issue's id in its source (Linear, GitHub or GitLab); the column kept its first name. */
   linearId: string
   identifier: string
   title: string
@@ -84,12 +71,7 @@ export interface Ticket {
   prs: PullRequest[]
   x: number
   y: number
-  /** Filled in on the board sent to the browser. */
-  source?: SourceKind
 }
-
-/** Returns the web address of a project in its ticket source. */
-export const projectUrl = (project: Pick<Project, 'linearUrl' | 'sourceRef'>) => project.linearUrl ?? project.sourceRef
 
 export interface Edge {
   projectId: number
@@ -189,7 +171,6 @@ export interface BoardState {
   plans: Plan[]
   defaultRepo: string
   linearConfigured: boolean
-  gitlabConfigured: boolean
 }
 
 export interface TranscriptItem {
