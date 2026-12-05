@@ -63,7 +63,11 @@ export async function refreshUsage(): Promise<boolean> {
     await herdr('pane.send_input', { pane_id: pane, text: '/usage', keys: ['enter'] })
     await screen(pane, /% used/, 20000)
     await wait(2500)
-    const meters = parseUsage(await screen(pane, /% used/, 5000))
+    const visible = parseUsage(await screen(pane, /% used/, 5000))
+    // In a short pane the top of the usage screen scrolls out of view, taking the first meter's label with it; the
+    // pane's recent output still has it.
+    const recent = await herdr('agent.read', { target: pane, source: 'recent', lines: 120 }).then(({ read }) => parseUsage(read.text as string), () => [])
+    const meters = recent.length > visible.length ? recent : visible
     if (!meters.length) return false
     usage = { meters, at: Date.now() }
     return true
