@@ -1,0 +1,2 @@
+# Keep LF line endings on every checkout, Windows included, so scripts and diffs match the Mac copy.
+* text=auto eol=lf

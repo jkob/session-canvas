@@ -11,6 +11,7 @@ import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsD
 import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
+import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
 import { readFrom } from './transcript.ts'
@@ -168,8 +169,6 @@ function testableCommit(ticket: Ticket, cwd: string): { sha: string } | { proble
   return { sha }
 }
 
-const shellQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
-
 function implementPrompt(ticketId: number, template = config.startPrompt) {
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
@@ -204,7 +203,10 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   }
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
-    text: `${config.sessionEnv ? `${config.sessionEnv} ` : ''}${config.claudeCmd}${implement ? ` ${shellQuote(implementPrompt(ticketId, promptTemplate))}` : ''}`,
+    text: claudeCommandLine(
+      { env: [config.sessionEnv], command: config.claudeCmd, args: implement ? [{ quote: implementPrompt(ticketId, promptTemplate) }] : [] },
+      config.dataDir,
+    ),
     keys: ['enter'],
   })
   return { paneId: created.root_pane.pane_id, path: created.worktree?.path ?? created.root_pane.cwd }
@@ -234,7 +236,20 @@ async function startVerifier(ticketId: number) {
   store.saveRun(ticketId, { stage: 'verifying', testedSha: commit.sha, verifierTerminalId: created.root_pane.terminal_id, verdict: null, report: null, note: null })
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
-    text: `SESSION_CANVAS_VERIFY=${ticketId} ${config.claudeCmd} --name ${shellQuote(`Verify ${ticket.identifier}`)} --append-system-prompt "$(cat ${shellQuote(promptFile)})" ${shellQuote(`Verify ${ticket.identifier} now, following your instructions.`)}`,
+    text: claudeCommandLine(
+      {
+        env: [`SESSION_CANVAS_VERIFY=${ticketId}`],
+        command: config.claudeCmd,
+        args: [
+          '--name',
+          { quote: `Verify ${ticket.identifier}` },
+          '--append-system-prompt',
+          { fileContents: promptFile },
+          { quote: `Verify ${ticket.identifier} now, following your instructions.` },
+        ],
+      },
+      config.dataDir,
+    ),
     keys: ['enter'],
   })
 }
@@ -339,17 +354,31 @@ async function startBoss(projectId: number, scoping = false) {
   const repo = projectRepo(project.repoPath)
   if (!repo || !fs.existsSync(repo)) throw new HttpError(400, repo ? `Repo folder does not exist: ${repo}` : 'No repo folder: set DEFAULT_REPO in .env, or a folder on the project')
   const previous = store.bosses().find((boss) => boss.projectId === projectId)?.sessionId
-  const resume = previous && transcriptPath(previous) ? ` --resume ${previous}` : ''
+  const resume = previous && transcriptPath(previous) ? ['--resume', previous] : []
   const promptFile = path.join(config.dataDir, `boss-prompt-${projectId}.md`)
   fs.writeFileSync(promptFile, bossPrompt(project) + (scoping ? scopingPrompt() : ''))
   const created = await herdr('workspace.create', { cwd: repo, label: `Boss: ${project.name}`.slice(0, 40), focus: false })
   store.setBoss(projectId, created.root_pane.terminal_id, previous ?? null)
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
-    text: `SESSION_CANVAS_PROJECT=${projectId} ${config.claudeCmd}${resume} --name ${shellQuote(`Boss: ${project.name}`)} --append-system-prompt "$(cat ${shellQuote(promptFile)})"${scoping ? ` --model ${config.scopeModel} --effort ${config.scopeEffort} ${shellQuote('Scope this project now, following your instructions.')}` : ''}`,
+    text: claudeCommandLine(
+      {
+        env: [`SESSION_CANVAS_PROJECT=${projectId}`],
+        command: config.claudeCmd,
+        args: [
+          ...resume,
+          '--name',
+          { quote: `Boss: ${project.name}` },
+          '--append-system-prompt',
+          { fileContents: promptFile },
+          ...(scoping ? ['--model', config.scopeModel, '--effort', config.scopeEffort, { quote: 'Scope this project now, following your instructions.' }] : []),
+        ],
+      },
+      config.dataDir,
+    ),
     keys: ['enter'],
   })
-  return { paneId: created.root_pane.pane_id, resumed: Boolean(resume) }
+  return { paneId: created.root_pane.pane_id, resumed: resume.length > 0 }
 }
 
 function requirePane(paneId: string) {
@@ -596,7 +625,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     }
     case 'POST sessions/:id/focus':
       await herdr('agent.focus', { target: requirePane(id) })
-      if (config.terminalApp) execFile('open', ['-a', config.terminalApp], () => {})
+      focusTerminalApp(config.terminalApp, (file, args) => execFile(file, args, () => {}))
       return { ok: true }
   }
   throw new HttpError(404, 'Not found')

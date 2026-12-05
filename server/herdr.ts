@@ -1,5 +1,6 @@
 import net from 'node:net'
 import { config } from './config.ts'
+import { socketEndpoint } from './platform.ts'
 
 export class HerdrError extends Error {
   constructor(
@@ -13,7 +14,7 @@ export class HerdrError extends Error {
 /** Sends one request to herdr's socket API and resolves with its result. */
 export function herdr<T = any>(method: string, params: object = {}, timeoutMs = 15000): Promise<T> {
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection(config.herdrSocket)
+    const socket = net.createConnection(socketEndpoint(config.herdrSocket))
     socket.setEncoding('utf8')
     let buffer = ''
     let settled = false

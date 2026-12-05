@@ -3,10 +3,11 @@ import path from 'node:path'
 import type { Cruise, Run, Session, Ticket, VerifyReport } from '../shared.ts'
 import { openHeads, PROJECT_SCOPE, sessionMatchesTicket, testIsStale } from '../shared.ts'
 import { config } from './config.ts'
+import { shellPath } from './platform.ts'
 import { store } from './db.ts'
 import { mergeReadiness } from './github.ts'
 
-const CLI = path.join(import.meta.dirname, '..', 'bin', 'wall.mjs')
+const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 const SETTLE_MS = 90 * 1000
 const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
 const MAX_ATTEMPTS = 2
@@ -123,7 +124,7 @@ Steps:
 1. Read the issue in Linear and list its acceptance criteria. If it has none, derive them from what the issue asks for. If you cannot tell what to check, stop and report "unsure" with your question.
 2. Start what you need from this folder with the repo's own dev command (see CLAUDE.md and README; ports are fixed, so stop anything you started when you are done).
 3. Use the feature the way a person would. For anything with a screen, drive it in Chrome with the browser tools: click, type, look at the result. For work with no screen (a table, an API route, a worker), check it directly: run the query, call the route, trigger the job.
-4. Take a screenshot for each criterion you check in the browser and save it into ${shots} with a short file name.
+4. Take a screenshot for each criterion you check in the browser and save it into ${shellPath(shots)} with a short file name.
 5. Do not fix anything, and do not edit, commit, push, pull, stash or check out anything: the result only counts for the exact commit that is checked out now. If something fails, describe exactly what you did and what happened.
 
 When you are done, write a JSON file and report it:

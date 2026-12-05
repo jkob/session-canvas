@@ -1,12 +1,13 @@
 import os from 'node:os'
 import path from 'node:path'
+import { defaultHerdrSocket } from './platform.ts'
 
 const expand = (p: string) => (p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p)
 
 export const config = {
   port: Number(process.env.PORT ?? 4310),
   webOrigins: ['http://localhost:4300', 'http://127.0.0.1:4300'],
-  herdrSocket: expand(process.env.HERDR_SOCKET ?? '~/.config/herdr/herdr.sock'),
+  herdrSocket: expand(process.env.HERDR_SOCKET ?? defaultHerdrSocket()),
   claudeDir: expand(process.env.CLAUDE_CONFIG_DIR ?? '~/.claude'),
   terminalApp: process.env.TERMINAL_APP || null,
   defaultRepo: process.env.DEFAULT_REPO ?? '',
