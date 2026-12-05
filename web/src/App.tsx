@@ -17,7 +17,7 @@ type Selection = { ticketId: number | null; paneId: string | null; bossProjectId
 
 export function App() {
   const [selection, setSelection] = useState<Selection>(null)
-  const [dialog, setDialog] = useState<Project | null>(null)
+  const [dialog, setDialog] = useState<Project | 'new' | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [draft, setDraft] = useState<DraftTicket | null>(null)
   const [wallEdit, setWallEdit] = useState<{ project: Project; entry: WallEntry | { kind: WallEntry['kind'] } } | null>(null)
@@ -167,7 +167,7 @@ export function App() {
           onEdit: () => setDialog(project),
           onBoss: () => openBoss(project.id),
           plan,
-          canScope: !plan && !mine.length && Boolean(project.linearProjectId) && !sessions.some((s) => s.bossProjectId === project.id),
+          canScope: !plan && !mine.length && project.source === 'linear' && Boolean(project.linearProjectId) && !sessions.some((s) => s.bossProjectId === project.id),
           onScope: () => api('POST', `/projects/${project.id}/scope`).then(() => openBoss(project.id), alertError),
           onApprove: () => api('POST', `/projects/${project.id}/approve`).catch(alertError),
           onDiscard: () => window.confirm('Discard the draft plan? Nothing has been created in Linear.') && api('DELETE', `/projects/${project.id}/plan`).catch(alertError),
@@ -289,7 +289,10 @@ export function App() {
         />
         <div className="topbar-side is-end">
         <UsageMeters usage={board.usage} />
-        {board.linearConfigured && (
+        <button onClick={() => setDialog('new')} title="Add a project whose tickets are the issues of a GitHub or GitLab repository">
+          Add project
+        </button>
+        {(board.linearConfigured || board.projects.some((p) => p.source !== 'linear')) && (
           <button
             disabled={syncing}
             onClick={() => {
@@ -297,7 +300,7 @@ export function App() {
               api('POST', '/sync').catch(alertError).finally(() => setSyncing(false))
             }}
           >
-            {syncing ? 'Syncing…' : 'Sync with Linear'}
+            {syncing ? 'Syncing…' : board.projects.every((p) => p.source === 'linear') ? 'Sync with Linear' : 'Sync'}
           </button>
         )}
         </div>
@@ -365,7 +368,8 @@ export function App() {
               <p>
                 {board.linearConfigured
                   ? 'Started or planned Linear projects that you lead or are a member of appear here.'
-                  : 'Add LINEAR_API_KEY to the .env file and restart the server to sync your Linear projects.'}
+                  : 'Add LINEAR_API_KEY to the .env file and restart the server to sync your Linear projects.'}{' '}
+                To use the issues of a GitHub or GitLab repository instead, click Add project.
               </p>
             </div>
           )}
@@ -401,7 +405,9 @@ export function App() {
       </div>
 
       {wallEdit && <WallDialog project={wallEdit.project} entry={wallEdit.entry} onClose={() => setWallEdit(null)} />}
-      {dialog && <ProjectDialog project={dialog} defaultRepo={board.defaultRepo} onClose={() => setDialog(null)} />}
+      {dialog && (
+        <ProjectDialog project={dialog === 'new' ? null : dialog} defaultRepo={board.defaultRepo} gitlabConfigured={board.gitlabConfigured} onClose={() => setDialog(null)} />
+      )}
       {draft && <DraftDialog ticket={draft} onClose={() => setDraft(null)} />}
     </div>
   )
