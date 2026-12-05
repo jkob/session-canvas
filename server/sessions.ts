@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { Session } from '../shared.ts'
 import { config } from './config.ts'
 import { herdr } from './herdr.ts'
+import { isWindows } from './platform.ts'
 
 interface HerdrAgent {
   agent: string
@@ -29,11 +30,59 @@ const metaCache = new Map<string, TranscriptMeta>()
 async function claudePid(agent: HerdrAgent): Promise<number | null> {
   const cached = pidByTerminal.get(agent.terminal_id)
   if (cached && fs.existsSync(path.join(config.claudeDir, 'sessions', `${cached}.json`))) return cached
+  if (isWindows) return windowsClaudePid(agent)
   const { process_info } = await herdr('pane.process_info', { pane_id: agent.pane_id })
   const pids: number[] = process_info.foreground_processes.map((p: { pid: number }) => p.pid)
   const pid = pids.find((p) => fs.existsSync(path.join(config.claudeDir, 'sessions', `${p}.json`)))
   if (!pid) return null
   pidByTerminal.set(agent.terminal_id, pid)
+  return pid
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const samePath = (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+
+/**
+ * Windows has no foreground process group, so herdr may not name Claude's process in pane.process_info. Takes any
+ * process ID herdr does report, and otherwise picks the newest running Claude session started in the pane's folder
+ * that no other pane has claimed.
+ */
+async function windowsClaudePid(agent: HerdrAgent): Promise<number | null> {
+  const dir = path.join(config.claudeDir, 'sessions')
+  const known = (pid: number) => fs.existsSync(path.join(dir, `${pid}.json`))
+  const info = await herdr('pane.process_info', { pane_id: agent.pane_id }).then((r) => r?.process_info, () => null)
+  const reported = Object.values(info ?? {})
+    .flatMap((value) => (Array.isArray(value) ? value : []))
+    .map((p: { pid?: unknown }) => p?.pid)
+    .filter((pid): pid is number => typeof pid === 'number')
+  let pid = reported.find(known) ?? null
+  if (!pid && fs.existsSync(dir)) {
+    const claimed = new Set([...pidByTerminal].filter(([terminal]) => terminal !== agent.terminal_id).map(([, p]) => p))
+    const candidates = fs
+      .readdirSync(dir)
+      .filter((name) => /^\d+\.json$/.test(name))
+      .map((name) => ({ pid: Number(name.slice(0, -5)), file: path.join(dir, name) }))
+      .filter((c) => !claimed.has(c.pid) && alive(c.pid))
+      .flatMap((c) => {
+        try {
+          const { cwd } = JSON.parse(fs.readFileSync(c.file, 'utf8'))
+          return typeof cwd === 'string' && samePath(cwd, agent.cwd) ? [{ ...c, mtime: fs.statSync(c.file).mtimeMs }] : []
+        } catch {
+          return []
+        }
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+    pid = candidates[0]?.pid ?? null
+  }
+  if (pid) pidByTerminal.set(agent.terminal_id, pid)
   return pid
 }
 
