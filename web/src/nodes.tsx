@@ -1,7 +1,7 @@
 import { Handle, NodeResizer, Position, type NodeProps, type Node } from '@xyflow/react'
 import { createContext, useContext } from 'react'
 import type { Cruise, DraftTicket, Lane, MergeReadiness, Plan, Project, PullRequest } from '../../shared'
-import { openHeads, SOURCE_NAMES, testIsStale } from '../../shared'
+import { openHeads, testIsStale } from '../../shared'
 import { MergeBadge, VerifyBadge } from './icons'
 import type { TicketView } from './status'
 import { Wall } from './Wall'
@@ -89,16 +89,16 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
           <span className={`dot${data.bossStatus ? (data.bossStatus === 'working' ? ' tone-working' : ' tone-needs-you') : ''}`} />
           Project boss
         </button>
-        {(project.linearProjectId || project.sourceRef) && (
-          <button className="ghost nodrag" onClick={data.onSync} title={`Fetch the latest issues from ${SOURCE_NAMES[project.source]}`}>
+        {project.linearProjectId && (
+          <button className="ghost nodrag" onClick={data.onSync} title="Fetch the latest issues from Linear">
             Sync
           </button>
         )}
         <button className="ghost nodrag" onClick={data.onTidy} title="Arrange the tickets by what blocks what">
           Tidy
         </button>
-        <button className="ghost nodrag" onClick={data.onEdit} title={project.source === 'linear' ? 'Set the repo folder for new sessions' : 'Repository, label, ticket prefix and repo folder'}>
-          {project.source === 'linear' ? 'Repo' : 'Settings'}
+        <button className="ghost nodrag" onClick={data.onEdit} title="Set the repo folder for new sessions">
+          Repo
         </button>
       </header>
     </div>
@@ -126,7 +126,7 @@ export function TicketCard({ data }: NodeProps<TicketNode>) {
       </div>
       <span className="ticket-badges">
         {view.run && <VerifyBadge stage={testIsStale(view.run, openHeads(view.ticket.prs)) ? 'stale' : view.run.stage} note={view.run.note} />}
-        {merge && <MergeBadge state={merge.state} title={merge.reason} url={ticket.prs[0]?.url} />}
+        {merge && <MergeBadge state={merge.state} title={merge.reason} />}
       </span>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>

@@ -26,9 +26,6 @@ export const config = {
   ticketSkill: process.env.TICKET_SKILL || null,
   cruiseMaxSessions: Number(process.env.CRUISE_MAX_SESSIONS ?? 3),
   linearApiKey: process.env.LINEAR_API_KEY || null,
-  githubHost: process.env.GITHUB_HOST || 'github.com',
-  gitlabToken: process.env.GITLAB_TOKEN || null,
-  gitlabHost: process.env.GITLAB_HOST || 'gitlab.com',
   dataDir: path.join(import.meta.dirname, '..', 'data'),
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { PullRequest, Ticket } from '../../shared'
-import { GitHubIcon, GitLabIcon, isMergeRequest, MergeBadge } from './icons'
+import { GitHubIcon, MergeBadge } from './icons'
 
 const ORDER = ['blocked', 'pending', 'ready', 'merged', 'closed']
 const isOpen = (pr: PullRequest) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status)
@@ -11,11 +11,10 @@ function Row({ pr, identifier }: { pr: PullRequest; identifier: string }) {
   const hint = [pr.merge?.reason, pr.title].filter(Boolean).join(' · ')
   return (
     <a className={`pr${isOpen(pr) ? '' : ' is-settled'}`} href={pr.url} target="_blank" rel="noreferrer" title={hint}>
-      {pr.merge ? <MergeBadge state={pr.merge.state} title={pr.merge.reason} url={pr.url} /> : isMergeRequest(pr.url) ? <GitLabIcon /> : <GitHubIcon />}
-      
+      {pr.merge ? <MergeBadge state={pr.merge.state} title={pr.merge.reason} /> : <GitHubIcon />}
       <span className="pr-title">{title.charAt(0).toUpperCase() + title.slice(1)}</span>
       <span className="pr-ref">
-        {pr.repo ? `${pr.repo} ` : ''}{isMergeRequest(pr.url) ? '!' : '#'}{pr.number ?? '?'}
+        {pr.repo ? `${pr.repo} ` : ''}#{pr.number ?? '?'}
       </span>
     </a>
   )

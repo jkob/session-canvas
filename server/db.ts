@@ -107,11 +107,6 @@ if (!ticketColumns.includes('milestoneId')) db.exec('alter table tickets add col
 const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>).map((c) => c.name)
 if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
-const projectColumns = (db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).map((c) => c.name)
-if (!projectColumns.includes('source')) db.exec("alter table projects add column source text not null default 'linear'")
-if (!projectColumns.includes('sourceRef')) db.exec('alter table projects add column sourceRef text')
-if (!projectColumns.includes('sourceLabel')) db.exec('alter table projects add column sourceLabel text')
-if (!projectColumns.includes('ticketKey')) db.exec('alter table projects add column ticketKey text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 
 const all = <T>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[]
@@ -211,14 +206,14 @@ export const store = {
 
   createProject(p: Omit<Project, 'id' | 'syncedAt'>): Project {
     const { lastInsertRowid } = run(
-      'insert into projects (name, source, linearProjectId, linearUrl, sourceRef, sourceLabel, ticketKey, repoPath, x, y, w, h) values (?,?,?,?,?,?,?,?,?,?,?,?)',
-      p.name, p.source, p.linearProjectId, p.linearUrl, p.sourceRef, p.sourceLabel, p.ticketKey, p.repoPath, p.x, p.y, p.w, p.h,
+      'insert into projects (name, linearProjectId, linearUrl, repoPath, x, y, w, h) values (?,?,?,?,?,?,?,?)',
+      p.name, p.linearProjectId, p.linearUrl, p.repoPath, p.x, p.y, p.w, p.h,
     )
     return store.project(Number(lastInsertRowid))
   },
 
   updateProject(id: number, patch: Partial<Project>) {
-    const allowed = ['name', 'repoPath', 'sourceLabel', 'ticketKey', 'x', 'y', 'w', 'h', 'syncedAt'] as const
+    const allowed = ['name', 'repoPath', 'x', 'y', 'w', 'h', 'syncedAt'] as const
     for (const key of allowed) {
       if (patch[key] !== undefined) run(`update projects set ${key} = ? where id = ?`, patch[key], id)
     }

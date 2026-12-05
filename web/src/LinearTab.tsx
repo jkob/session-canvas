@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { IssueDetail, Ticket } from '../../shared'
-import { SOURCE_NAMES } from '../../shared'
 import { api } from './api'
 
 const when = (iso: string) =>
@@ -22,7 +21,7 @@ export function LinearTab({ ticket }: { ticket: Ticket }) {
     let live = true
     setDetail(null)
     setError(null)
-    api<IssueDetail>('GET', `/tickets/${ticket.id}/issue`)
+    api<IssueDetail>('GET', `/tickets/${ticket.id}/linear`)
       .then((d) => live && setDetail(d))
       .catch((err) => live && setError(err.message))
     return () => {
@@ -31,7 +30,7 @@ export function LinearTab({ ticket }: { ticket: Ticket }) {
   }, [ticket.id])
 
   if (error) return <div className="linear-tab"><p className="error">{error}</p></div>
-  if (!detail) return <div className="linear-tab"><p className="hint">Loading from {SOURCE_NAMES[ticket.source ?? 'linear']}…</p></div>
+  if (!detail) return <div className="linear-tab"><p className="hint">Loading from Linear…</p></div>
 
   const facts = [
     ['Status', ticket.stateName],
