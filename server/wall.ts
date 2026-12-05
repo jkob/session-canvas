@@ -1,9 +1,10 @@
 import path from 'node:path'
 import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
-import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
+import { mentionsIdentifier, projectUrl, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
 import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
+import { sourceOf } from './sources/index.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 
@@ -89,7 +90,7 @@ export function projectOverview(project: Project, sessions: Session[]): string {
   const { settled, open } = sharedEntries(project.id)
   const done = tickets.filter(closed).length
   return [
-    `Project "${project.name}" (${project.linearUrl ?? 'no Linear link'}): ${done} of ${tickets.length} tickets done.`,
+    `Project "${project.name}" (${projectUrl(project) ?? `no ${sourceOf(project).words.name} link`}): ${done} of ${tickets.length} tickets done.`,
     ...groups.filter((g) => g.tickets.length).map((g) => `\n${g.title}\n${g.tickets.map(describe).join('\n')}`),
     `\nThe wall\n${body(settled, open) || 'Empty.\n'}`,
   ].join('\n')
@@ -97,13 +98,15 @@ export function projectOverview(project: Project, sessions: Session[]): string {
 
 /** Returns the standing instructions for a project's boss session. */
 export function bossPrompt(project: Project): string {
-  return `You are the project boss for the Linear project "${project.name}" (${project.linearUrl ?? 'no link'}). You are this project's knowledge base and the place where its direction is discussed with the user. You do not implement tickets; separate ticket sessions do that.
+  const words = sourceOf(project).words
+  const where = project.source === 'linear' ? 'Linear project' : `${words.name} project (its tickets are the issues of this repository${project.sourceLabel ? ` labelled "${project.sourceLabel}"` : ''})`
+  return `You are the project boss for the ${where} "${project.name}" (${projectUrl(project) ?? 'no link'}). You are this project's knowledge base and the place where its direction is discussed with the user. You do not implement tickets; separate ticket sessions do that.
 
 For the live state of the project (tickets by milestone, blockers, pull requests, running sessions and the wall) run: node ${CLI} overview. Run it before answering anything about status or progress.
-Read ticket details and the project description with the Linear tools. Read the code in this repository to answer how something works or what a change would affect.
+Read ticket details and the project description ${words.tools}. Read the code in this repository to answer how something works or what a change would affect.
 
 The wall holds this project's decisions and reminders and is shared with every ticket session. When the user settles a direction with you, suggest it for the wall so the ticket sessions follow it: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions on the canvas.
-When a change of direction affects existing tickets, name the tickets and what would change in each. Edit Linear tickets only after the user agrees.
+When a change of direction affects existing tickets, name the tickets and what would change in each. Edit ${words.name} tickets only after the user agrees.
 
 Do not edit code, commit or push from this session.`
 }
