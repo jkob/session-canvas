@@ -52,10 +52,11 @@ On Windows, write the path with forward slashes, for example `node C:/Users/you/
 
 Everything works the same as on macOS, with these differences:
 
-- Install the [Windows build of herdr](https://herdr.dev/tui/docs/windows-beta/) and [Claude Code for Windows](https://docs.claude.com/en/docs/claude-code/setup) (which needs Git for Windows). `node`, `git`, `gh` and `claude` must be on `PATH`.
+- Install the [Windows build of herdr](https://herdr.dev/tui/docs/windows-beta/) (the herdr TUI, `herdr.exe`; the separate Herdr desktop app and herdr-core `hc` have a different API the canvas does not use) and [Claude Code for Windows](https://docs.claude.com/en/docs/claude-code/setup) (which needs Git for Windows). `node`, `git`, `gh` and `claude` must be on `PATH`.
 - herdr listens on a named pipe. The canvas finds it from `HERDR_SOCKET_PATH`, or `%APPDATA%\herdr\herdr.sock` by default. If herdr keeps its config elsewhere, set `HERDR_SOCKET` in `.env` to the socket path (`\\.\pipe\...` names are used as they are).
 - herdr panes on Windows run PowerShell or cmd.exe, which cannot run the shell command the canvas types on macOS. Instead the canvas types `node bin/launch.mjs <file>`, which sets the session's environment and starts `CLAUDE_CMD` with the right arguments. `CLAUDE_CMD` and `SESSION_ENV` keep the same `NAME=value command` form as on macOS.
 - "Show in herdr" focuses the pane in herdr but cannot bring the terminal window to the front, so `TERMINAL_APP` is ignored.
+- The usage check starts a short Claude session in `%USERPROFILE%\.herdr\worktrees`. Claude asks once whether to trust that folder: run `claude` there and choose "Yes, I trust this folder", or the usage meters stay empty.
 - Windows has no foreground process group, so when herdr does not report Claude's process ID, a pane is matched to the newest running Claude session started in the same folder.
 - `.gitattributes` keeps LF line endings, so the repo checks out the same as on the Mac.
 
