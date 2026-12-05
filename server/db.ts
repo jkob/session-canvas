@@ -109,6 +109,14 @@ if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCru
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 
+// GitHub and GitLab ticket sources were tried and removed again. A database that ran their migration
+// drops those projects (with their tickets and wall) and the columns they added, so it matches this schema.
+const projectColumns = (db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).map((c) => c.name)
+if (projectColumns.includes('source')) db.exec("delete from projects where source <> 'linear'")
+for (const column of ['source', 'sourceRef', 'sourceLabel', 'ticketKey']) {
+  if (projectColumns.includes(column)) db.exec(`alter table projects drop column ${column}`)
+}
+
 const all = <T>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[]
 const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args)
 
