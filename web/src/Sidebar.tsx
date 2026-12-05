@@ -279,7 +279,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       </header>
       <div className="sidebar-meta">
         {tone && <span className={`pill tone-${tone.tone}`}>{tone.label}</span>}
-        {session && <span className="path" title={session.cwd}>{session.cwd.split('/').slice(-2).join('/')}</span>}
+        {session && <span className="path" title={session.cwd}>{session.cwd.split(/[\\/]/).slice(-2).join('/')}</span>}
         <span className="spacer" />
         {(view || boss?.project.linearUrl) && (
           <a className="button" href={view ? view.ticket.url : boss!.project.linearUrl!} target="_blank" rel="noreferrer">

@@ -166,7 +166,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
               key={session.paneId}
               session={session}
               title={session.title || 'Untitled session'}
-              subtitle={session.cwd.split('/').slice(-2).join('/')}
+              subtitle={session.cwd.split(/[\\/]/).slice(-2).join('/')}
               selected={selectedPaneId === session.paneId}
               onOpen={() => onOpen(null, session.paneId)}
               onError={onError}

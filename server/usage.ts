@@ -1,7 +1,7 @@
-import os from 'node:os'
 import type { Usage } from '../shared.ts'
 import { config } from './config.ts'
 import { herdr } from './herdr.ts'
+import { claudeCommandLine, promptReady, worktreesDir } from './platform.ts'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 let usage: Usage | null = null
@@ -51,12 +51,12 @@ async function screen(pane: string, until: RegExp, timeoutMs: number): Promise<s
 /** Opens a short-lived Claude session, runs /usage in it and keeps what it shows. */
 export async function refreshUsage(): Promise<boolean> {
   if (probeWorkspace) return false
-  const created = await herdr('workspace.create', { cwd: os.homedir() + '/.herdr/worktrees', label: 'Usage check', focus: false })
+  const created = await herdr('workspace.create', { cwd: worktreesDir(), label: 'Usage check', focus: false })
   probeWorkspace = created.root_pane.workspace_id
   try {
     const pane = created.root_pane.pane_id
-    await herdr('pane.send_input', { pane_id: pane, text: config.claudeCmd, keys: ['enter'] })
-    await screen(pane, /^❯/m, 40000)
+    await herdr('pane.send_input', { pane_id: pane, text: claudeCommandLine({ env: [], command: config.claudeCmd, args: [] }, config.dataDir), keys: ['enter'] })
+    await screen(pane, promptReady, 40000)
     await herdr('pane.send_input', { pane_id: pane, text: '/usage', keys: ['enter'] })
     await screen(pane, /% used/, 20000)
     await wait(2500)
