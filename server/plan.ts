@@ -1,10 +1,11 @@
 import path from 'node:path'
 import type { Plan } from '../shared.ts'
 import { config } from './config.ts'
+import { shellPath } from './platform.ts'
 import { store } from './db.ts'
 import { layoutDraft, separateAreas } from './linear.ts'
 
-const CLI = path.join(import.meta.dirname, '..', 'bin', 'wall.mjs')
+const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 
 interface RawPlan {
   milestones: Array<{ name: string; tickets: Array<{ key: string; title: string; summary: string; criteria: string[]; blockedBy: string[] }> }>

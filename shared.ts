@@ -224,7 +224,7 @@ export function sessionMatchesTicket(session: Session, ticket: Pick<Ticket, 'ide
   if (ticket.branchName && branch === ticket.branchName) return true
   // A branch that names a ticket decides alone, so a reused folder named after another ticket cannot also match.
   if (branch && /(?<![a-z0-9])[a-z]{2,}-\d+/i.test(branch)) return mentionsIdentifier(branch, ticket.identifier)
-  return mentionsIdentifier(session.cwd.split('/').pop() ?? '', ticket.identifier)
+  return mentionsIdentifier(session.cwd.split(/[\\/]/).pop() ?? '', ticket.identifier)
 }
 
 const EFFORT_LABELS: Record<string, string> = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' }

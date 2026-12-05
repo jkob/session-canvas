@@ -2,9 +2,10 @@ import path from 'node:path'
 import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
 import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
+import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
 
-const CLI = path.join(import.meta.dirname, '..', 'bin', 'wall.mjs')
+const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 
 /** Finds the ticket a working folder belongs to, from its folder name or its session's git branch. */
 export function ticketForFolder(cwd: string, sessions: Session[]): Ticket | null {

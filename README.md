@@ -6,9 +6,9 @@ It runs on your own machine and controls your own sessions: it types into them, 
 
 ## What you need
 
-- macOS. "Show in herdr" uses `open -a`; nothing else has been tried on another system.
+- macOS or Windows (see [Windows](#windows) for the differences).
 - Node 22 or newer (the server uses the built-in `node:sqlite`).
-- [herdr](https://github.com/herdrdev/herdr), running. The canvas talks to its socket at `~/.config/herdr/herdr.sock`.
+- [herdr](https://github.com/herdrdev/herdr), running. The canvas talks to its socket at `~/.config/herdr/herdr.sock` (on Windows, the named pipe for `%APPDATA%\herdr\herdr.sock`).
 - Claude Code.
 - A personal Linear API key: Linear › Settings › Security & access › Personal API keys.
 - For cruise: the Claude in Chrome extension (the verifier tests features in Chrome).
@@ -27,7 +27,7 @@ In `.env`, set at least:
 
 - `LINEAR_API_KEY`, your own key. The canvas uses its owner's Linear name to tell which tickets are yours.
 - `DEFAULT_REPO`, the repo new sessions start in, unless a project sets its own folder.
-- `TERMINAL_APP`, the app herdr runs in (Ghostty, iTerm, Terminal).
+- `TERMINAL_APP`, the app herdr runs in (Ghostty, iTerm, Terminal). macOS only; leave it empty on Windows.
 
 If your Claude config folder is not `~/.claude`, set `CLAUDE_CONFIG_DIR` to it and start `CLAUDE_CMD` with the same folder, so the canvas finds the sessions it starts. `.env.example` explains the optional settings, such as `SESSION_ENV` for extra environment in ticket sessions and `SCOPING_SKILL` and `TICKET_SKILL` for the scoping session.
 
@@ -45,6 +45,19 @@ Sessions read the wall through two hooks. Add them to `settings.json` in your Cl
 ```
 
 If you use nvm, hooks may not find `node`; write the full path instead (`which node`). The hook stays silent when the canvas is not running, so sessions work as usual without it.
+
+On Windows, write the path with forward slashes, for example `node C:/Users/you/projects/session-canvas/bin/wall.mjs hook`: Claude Code runs hooks in Git Bash, where backslashes are escape characters.
+
+### Windows
+
+Everything works the same as on macOS, with these differences:
+
+- Install the [Windows build of herdr](https://herdr.dev/tui/docs/windows-beta/) and [Claude Code for Windows](https://docs.claude.com/en/docs/claude-code/setup) (which needs Git for Windows). `node`, `git`, `gh` and `claude` must be on `PATH`.
+- herdr listens on a named pipe. The canvas finds it from `HERDR_SOCKET_PATH`, or `%APPDATA%\herdr\herdr.sock` by default. If herdr keeps its config elsewhere, set `HERDR_SOCKET` in `.env` to the socket path (`\\.\pipe\...` names are used as they are).
+- herdr panes on Windows run PowerShell or cmd.exe, which cannot run the shell command the canvas types on macOS. Instead the canvas types `node bin/launch.mjs <file>`, which sets the session's environment and starts `CLAUDE_CMD` with the right arguments. `CLAUDE_CMD` and `SESSION_ENV` keep the same `NAME=value command` form as on macOS.
+- "Show in herdr" focuses the pane in herdr but cannot bring the terminal window to the front, so `TERMINAL_APP` is ignored.
+- Windows has no foreground process group, so when herdr does not report Claude's process ID, a pane is matched to the newest running Claude session started in the same folder.
+- `.gitattributes` keeps LF line endings, so the repo checks out the same as on the Mac.
 
 ## What it does
 
