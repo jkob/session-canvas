@@ -101,6 +101,7 @@ db.exec(`
   );
 `)
 db.exec('create table if not exists sent_reviews (reviewId text primary key, sentAt integer not null)')
+db.exec('create table if not exists head_seen (url text primary key, sha text not null, at integer not null)')
 db.exec('pragma foreign_keys = on')
 
 const ticketColumns = (db.prepare('pragma table_info(tickets)').all() as Array<{ name: string }>).map((c) => c.name)
@@ -253,6 +254,13 @@ export const store = {
 
   reviewSent: (reviewId: string) => all('select 1 from sent_reviews where reviewId = ?', reviewId).length > 0,
   markReviewSent: (reviewId: string) => run('insert or ignore into sent_reviews (reviewId, sentAt) values (?,?)', reviewId, Date.now()),
+  /** Returns when the canvas first saw this commit at the head of the pull request, recording now if it is new. */
+  headSeenAt(url: string, sha: string, now: number): number {
+    const seen = all<{ sha: string; at: number }>('select sha, at from head_seen where url = ?', url)[0]
+    if (seen?.sha === sha) return seen.at
+    run('insert into head_seen (url, sha, at) values (?,?,?) on conflict (url) do update set sha = excluded.sha, at = excluded.at', url, sha, now)
+    return now
+  },
 
   replaceEdges(projectId: number, edges: Array<Omit<Edge, 'projectId'>>) {
     run('delete from edges where projectId = ?', projectId)

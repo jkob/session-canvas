@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Project, Session } from '../../shared'
 import { api } from './api'
-import { childStatus, sessionTone, type ChildStatus, type TicketView } from './status'
+import { sessionTone, type ChildStatus, type TicketView } from './status'
 
 const RANK: Record<Session['status'], number> = { blocked: 0, done: 1, idle: 2, unknown: 3, working: 4 }
 const needsAttention = (session: Session) => session.status === 'blocked' || session.status === 'done'
@@ -118,7 +118,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
     .flatMap((view) => {
       const own = view.sessions.filter((s) => s.verifierTicketId === null)
       const tester = view.sessions.find((s) => s.verifierTicketId !== null)
-      const child = own.length ? childStatus(view) : null
+      const child = own.length ? view.child : null
       return (own.length ? own : view.sessions).map((session) => ({ view, session, child, tester }))
     })
     .sort((a, b) => urgency(a) - urgency(b) || byUrgency(a.session, b.session))

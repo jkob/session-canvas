@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { openHeads, testIsStale } from '../../shared'
+import { openHeads, prIsOpen, testIsStale } from '../../shared'
 import { api } from './api'
 import type { TicketView } from './status'
 
@@ -17,7 +17,7 @@ const MARK = { pass: '✓', fail: '✕', skipped: '–' }
 export function Verification({ view }: { view: TicketView }) {
   const { ticket, run } = view
   const [error, setError] = useState<string | null>(null)
-  const hasPr = ticket.prs.some((pr) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status))
+  const hasPr = ticket.prs.some(prIsOpen)
   if (!hasPr && !run?.report) return null
   const act = (path: string) => api('POST', `/tickets/${ticket.id}/${path}`).then(() => setError(null), (err) => setError(err.message))
   const stale = testIsStale(run, openHeads(ticket.prs))
