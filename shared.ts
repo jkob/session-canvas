@@ -44,26 +44,28 @@ export interface MergeReadiness {
   state: 'ready' | 'blocked' | 'pending' | 'merged' | 'closed'
   reason: string
   headSha?: string
+  headBranch?: string
   rabbit?: RabbitReview
 }
 
 /** Where CodeRabbit's review of the latest commit stands; `sent` says the canvas has passed this review to the session. */
 export interface RabbitReview {
-  verdict: 'approved' | 'changes' | 'waiting' | 'stalled' | 'shortcut' | 'limit'
+  verdict: 'approved' | 'changes' | 'skipped' | 'waiting' | 'stalled' | 'shortcut' | 'limit'
   reviewId: string | null
   rounds: number
   sent: boolean
 }
 
-export const RABBIT_MAX_ROUNDS = 5
+export const RABBIT_MAX_ROUNDS = 8
 
 export const RABBIT_TEXT: Record<RabbitReview['verdict'], string> = {
   approved: 'CodeRabbit approved',
   changes: 'CodeRabbit asked for changes',
+  skipped: 'CodeRabbit skipped its review',
   waiting: 'Waiting for CodeRabbit',
-  stalled: 'CodeRabbit has not reviewed the latest commit',
+  stalled: 'CodeRabbit has not reviewed the latest commit in 30 minutes',
   shortcut: 'CodeRabbit approved on a command, not a review',
-  limit: `CodeRabbit still asks for changes after ${RABBIT_MAX_ROUNDS} rounds`,
+  limit: `CodeRabbit has not approved after ${RABBIT_MAX_ROUNDS} rounds`,
 }
 
 export interface Lane {
@@ -142,9 +144,12 @@ export interface Run {
   updatedAt: number
 }
 
+/** Returns true while a pull request is neither merged nor closed, going by GitHub when it has answered and by Linear otherwise. */
+export const prIsOpen = (pr: { status: string; merge?: MergeReadiness }) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status)
+
 /** Returns the latest commit of each open pull request GitHub has reported on. */
 export const openHeads = (prs: Array<{ status: string; merge?: MergeReadiness }>) =>
-  prs.filter((pr) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status)).flatMap((pr) => (pr.merge?.headSha ? [pr.merge.headSha] : []))
+  prs.filter(prIsOpen).flatMap((pr) => (pr.merge?.headSha ? [pr.merge.headSha] : []))
 
 /** Returns true when a passed test no longer covers the pull request's latest commit. */
 export const testIsStale = (run: Pick<Run, 'stage' | 'testedSha'> | null | undefined, heads: string[]) =>

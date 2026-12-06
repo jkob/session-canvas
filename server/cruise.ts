@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Cruise, Run, Session, Ticket, VerifyReport } from '../shared.ts'
-import { openHeads, PROJECT_SCOPE, sessionMatchesTicket, testIsStale } from '../shared.ts'
+import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
@@ -35,8 +35,12 @@ interface State {
 const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
 const prState = (ticket: Ticket) => ticket.prs.map((pr) => mergeReadiness(pr.url)?.state ?? (['merged', 'closed'].includes(pr.status) ? pr.status : 'pending'))
 export const hasOpenPr = (ticket: Ticket) => prState(ticket).some((state) => state !== 'merged' && state !== 'closed')
-// A ticket is tested only once CodeRabbit has approved it, so the tester sees the code that will merge.
-const rabbitDone = (ticket: Ticket) => ticket.prs.every((pr) => ['approved', undefined].includes(mergeReadiness(pr.url)?.rabbit?.verdict))
+// A ticket is tested only once CodeRabbit has approved each open pull request; one GitHub has not reported on yet does not count.
+const rabbitDone = (ticket: Ticket) =>
+  ticket.prs.every((pr) => {
+    const merge = mergeReadiness(pr.url)
+    return !prIsOpen({ ...pr, merge }) || (merge !== undefined && (!merge.rabbit || merge.rabbit.verdict === 'approved'))
+  })
 export const heads = (ticket: Ticket) => openHeads(ticket.prs.map((pr) => ({ ...pr, merge: mergeReadiness(pr.url) })))
 export const implementers = (ticket: Ticket, sessions: Session[]) =>
   sessions.filter((s) => s.bossProjectId === null && s.verifierTicketId === null && sessionMatchesTicket(s, ticket))
