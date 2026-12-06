@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Cruise, Run, Session, Ticket, VerifyReport } from '../shared.ts'
-import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale } from '../shared.ts'
+import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale, ticketClosed } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
@@ -32,7 +32,7 @@ interface State {
   me: string | null
 }
 
-const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
+const closed = ticketClosed
 const prState = (ticket: Ticket) => ticket.prs.map((pr) => mergeReadiness(pr.url)?.state ?? (['merged', 'closed'].includes(pr.status) ? pr.status : 'pending'))
 export const hasOpenPr = (ticket: Ticket) => prState(ticket).some((state) => state !== 'merged' && state !== 'closed')
 // A ticket is tested only once CodeRabbit has approved each open pull request; one GitHub has not reported on yet does not count.
