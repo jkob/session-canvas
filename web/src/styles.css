@@ -272,7 +272,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 
 .session-row { display: flex; align-items: flex-start; border: 1px solid transparent; border-radius: 7px; }
 .session-row:hover, .session-row.is-selected { background: var(--surface-2); }
-.session-row.is-selected { border-color: var(--line); }
+.session-row.is-selected { outline: 2px solid var(--accent); outline-offset: -1px; }
 .session-open { flex: 1; min-width: 0; display: flex; gap: 9px; align-items: flex-start; text-align: left; border: 0; background: none; padding: 7px 6px; }
 .session-open:hover:not(:disabled) { background: none; }
 .session-open .dot { margin-top: 5px; }
