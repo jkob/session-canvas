@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import type { Project, Session } from '../../shared'
 import { api } from './api'
-import { sessionTone, type TicketView } from './status'
+import { childStatus, sessionTone, type ChildStatus, type TicketView } from './status'
 
 const RANK: Record<Session['status'], number> = { blocked: 0, done: 1, idle: 2, unknown: 3, working: 4 }
 const needsAttention = (session: Session) => session.status === 'blocked' || session.status === 'done'
 const byUrgency = (a: Session, b: Session) => RANK[a.status] - RANK[b.status] || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+const urgency = ({ session, child }: { session: Session; child: ChildStatus | null }) =>
+  child?.tone === 'needs-you' ? 0 : child && session.status !== 'blocked' ? RANK.working : RANK[session.status]
 
 function ago(timestamp: number | null): string {
   if (!timestamp) return ''
@@ -41,6 +43,7 @@ function Row({
   session,
   title,
   subtitle,
+  child,
   selected,
   onOpen,
   onLocate,
@@ -49,6 +52,7 @@ function Row({
   session: Session
   title: string
   subtitle: string
+  child?: ChildStatus | null
   selected: boolean
   onOpen: () => void
   onLocate?: () => void
@@ -57,6 +61,9 @@ function Row({
   const [confirming, setConfirming] = useState(false)
   const [closing, setClosing] = useState(false)
   const tone = sessionTone(session)
+  // The session's own question comes first, and its own work outranks a test that is only running.
+  const shown = session.status === 'blocked' || (session.status === 'working' && child?.tone === 'working') ? null : child
+  const attention = shown ? shown.tone === 'needs-you' : needsAttention(session)
 
   const close = () => {
     setClosing(true)
@@ -87,13 +94,13 @@ function Row({
   }
 
   return (
-    <div className={`session-row is-${session.status}${needsAttention(session) ? ' needs-attention' : ''}${selected ? ' is-selected' : ''}`}>
+    <div className={`session-row is-${session.status}${attention ? ' needs-attention' : ''}${selected ? ' is-selected' : ''}`}>
       <button className="session-open" onClick={onOpen} onDoubleClick={onLocate} title={onLocate ? 'Double-click to show the ticket on the canvas' : undefined}>
-        <span className={`dot tone-${tone.tone}`} />
+        <span className={`dot tone-${shown?.tone ?? tone.tone}`} />
         <span className="session-text">
           <span>{title}</span>
           <small>
-            <b>{STATUS_TEXT[session.status]}</b>
+            <b>{shown?.text ?? STATUS_TEXT[session.status]}</b>
             {[ago(session.updatedAt), subtitle].filter(Boolean).map((part) => ` · ${part}`)}
           </small>
         </span>
@@ -106,9 +113,15 @@ function Row({
 }
 
 export function SessionList({ views, projects, bossSessions, selectedBossId, onOpenBoss, otherSessions, selectedPaneId, onOpen, onLocate, onError }: Props) {
+  // A test session is part of its ticket's session: only that session is listed, and it shows what the test needs from you.
   const ticketSessions = views
-    .flatMap((view) => view.sessions.map((session) => ({ view, session })))
-    .sort((a, b) => byUrgency(a.session, b.session))
+    .flatMap((view) => {
+      const own = view.sessions.filter((s) => s.verifierTicketId === null)
+      const tester = view.sessions.find((s) => s.verifierTicketId !== null)
+      const child = own.length ? childStatus(view) : null
+      return (own.length ? own : view.sessions).map((session) => ({ view, session, child, tester }))
+    })
+    .sort((a, b) => urgency(a) - urgency(b) || byUrgency(a.session, b.session))
   const others = [...otherSessions].sort(byUrgency)
   const othersWaiting = others.filter(needsAttention).length
   return (
@@ -142,14 +155,15 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
 
       <h3 className="list-gap">Ticket sessions</h3>
       <p className="hint">Sessions on a ticket's branch, the ones needing you first.</p>
-      {ticketSessions.map(({ view, session }) => (
+      {ticketSessions.map(({ view, session, child, tester }) => (
         <Row
           key={`${view.ticket.id}:${session.paneId}`}
           session={session}
           title={`${session.verifierTicketId !== null ? 'Testing ' : ''}${view.ticket.identifier} ${view.ticket.title}`}
           subtitle=""
-          selected={selectedPaneId === session.paneId}
-          onOpen={() => onOpen(view.ticket.id, session.paneId)}
+          child={child}
+          selected={selectedPaneId === session.paneId || (tester !== undefined && selectedPaneId === tester.paneId)}
+          onOpen={() => onOpen(view.ticket.id, session.status !== 'blocked' && child?.paneId ? child.paneId : session.paneId)}
           onLocate={() => onLocate(view.ticket.id)}
           onError={onError}
         />

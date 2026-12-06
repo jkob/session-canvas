@@ -35,6 +35,8 @@ interface State {
 const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
 const prState = (ticket: Ticket) => ticket.prs.map((pr) => mergeReadiness(pr.url)?.state ?? (['merged', 'closed'].includes(pr.status) ? pr.status : 'pending'))
 export const hasOpenPr = (ticket: Ticket) => prState(ticket).some((state) => state !== 'merged' && state !== 'closed')
+// A ticket is tested only once CodeRabbit has approved it, so the tester sees the code that will merge.
+const rabbitDone = (ticket: Ticket) => ticket.prs.every((pr) => ['approved', undefined].includes(mergeReadiness(pr.url)?.rabbit?.verdict))
 export const heads = (ticket: Ticket) => openHeads(ticket.prs.map((pr) => ({ ...pr, merge: mergeReadiness(pr.url) })))
 export const implementers = (ticket: Ticket, sessions: Session[]) =>
   sessions.filter((s) => s.bossProjectId === null && s.verifierTicketId === null && sessionMatchesTicket(s, ticket))
@@ -88,7 +90,7 @@ export function plan(state: State): Action[] {
       if (hasOpenPr(ticket)) {
         const ours = run && (run.byCruise || run.rounds > 0)
         const due = run?.stage === 'implementing' || testIsStale(run, heads(ticket))
-        if (ours && due && settled && quiet(ticket)) actions.push({ type: 'queue', ticket })
+        if (ours && due && settled && quiet(ticket) && rabbitDone(ticket)) actions.push({ type: 'queue', ticket })
         continue
       }
       if (implementers(ticket, state.sessions).length || openBlockers(ticket).length || !settled) continue

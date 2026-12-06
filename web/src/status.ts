@@ -1,5 +1,5 @@
 import type { Edge, Run, Session, Ticket } from '../../shared'
-import { sessionMatchesTicket } from '../../shared'
+import { RABBIT_TEXT, sessionMatchesTicket } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -10,6 +10,29 @@ export interface TicketView {
   label: string
   openBlockers: string[]
   run: Run | null
+}
+
+export interface ChildStatus {
+  text: string
+  tone: 'needs-you' | 'working'
+  paneId: string | null
+}
+
+/** Returns what a ticket's test session or CodeRabbit is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
+export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'>): ChildStatus | null {
+  if (closed(view.ticket)) return null
+  const tester = view.sessions.find((s) => s.verifierTicketId !== null)
+  if (tester?.status === 'blocked') return { text: 'Test is asking you', tone: 'needs-you', paneId: tester.paneId }
+  if (view.run?.stage === 'needs-you') return { text: 'Testing needs you', tone: 'needs-you', paneId: null }
+  if (tester?.status === 'working') return { text: 'Testing', tone: 'working', paneId: null }
+  const own = view.sessions.filter((s) => s.verifierTicketId === null)
+  if (!own.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
+  const open = view.ticket.prs.filter((pr) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status))
+  const rabbit = open.map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
+  if (!rabbit) return null
+  if (rabbit.verdict === 'changes' && rabbit.sent) return { text: "CodeRabbit's review needs you", tone: 'needs-you', paneId: null }
+  const waiting = rabbit.verdict === 'waiting' || rabbit.verdict === 'changes'
+  return { text: RABBIT_TEXT[rabbit.verdict], tone: waiting ? 'working' : 'needs-you', paneId: null }
 }
 
 const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
@@ -32,19 +55,25 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
       .filter((blocker): blocker is Ticket => Boolean(blocker) && !closed(blocker!))
       .map((blocker) => blocker.identifier)
 
-    const asking = mine.find((s) => s.status === 'blocked')
-    const working = mine.find((s) => s.status === 'working')
+    const run = runs.find((r) => r.ticketId === ticket.id) ?? null
+    // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
+    const own = mine.filter((s) => s.verifierTicketId === null)
+    const child = childStatus({ ticket, sessions: mine, run })
+    const asking = own.find((s) => s.status === 'blocked')
+    const working = own.find((s) => s.status === 'working')
     let tone: Tone
     let label: string
     if (asking) ({ tone, label } = sessionTone(asking))
+    else if (child?.tone === 'needs-you') [tone, label] = [child.tone, child.text]
     else if (working) ({ tone, label } = sessionTone(working))
-    else if (mine.length) ({ tone, label } = sessionTone(mine[0]))
+    else if (child) [tone, label] = [child.tone, child.text]
+    else if (own.length) ({ tone, label } = sessionTone(own[0]))
     else if (closed(ticket)) [tone, label] = ['done', ticket.stateName]
     else if (openBlockers.length) {
       tone = 'blocked-dep'
       label = openBlockers.length >= 3 ? `Blocked by ${openBlockers.length} tickets` : `Blocked by ${openBlockers.join(', ')}`
     }
     else [tone, label] = ['ready', 'No session']
-    return { ticket, sessions: mine, tone, label, openBlockers, run: runs.find((run) => run.ticketId === ticket.id) ?? null }
+    return { ticket, sessions: mine, tone, label, openBlockers, run }
   })
 }

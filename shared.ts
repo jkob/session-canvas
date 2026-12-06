@@ -44,6 +44,26 @@ export interface MergeReadiness {
   state: 'ready' | 'blocked' | 'pending' | 'merged' | 'closed'
   reason: string
   headSha?: string
+  rabbit?: RabbitReview
+}
+
+/** Where CodeRabbit's review of the latest commit stands; `sent` says the canvas has passed this review to the session. */
+export interface RabbitReview {
+  verdict: 'approved' | 'changes' | 'waiting' | 'stalled' | 'shortcut' | 'limit'
+  reviewId: string | null
+  rounds: number
+  sent: boolean
+}
+
+export const RABBIT_MAX_ROUNDS = 5
+
+export const RABBIT_TEXT: Record<RabbitReview['verdict'], string> = {
+  approved: 'CodeRabbit approved',
+  changes: 'CodeRabbit asked for changes',
+  waiting: 'Waiting for CodeRabbit',
+  stalled: 'CodeRabbit has not reviewed the latest commit',
+  shortcut: 'CodeRabbit approved on a command, not a review',
+  limit: `CodeRabbit still asks for changes after ${RABBIT_MAX_ROUNDS} rounds`,
 }
 
 export interface Lane {

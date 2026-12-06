@@ -15,6 +15,7 @@ import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
 import { readFrom } from './transcript.ts'
+import { sendReviews } from './reviews.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
 import { currentUsage, isUsageProbe, refreshUsage } from './usage.ts'
 import { bossPrompt, projectOverview, ticketForFolder, wallContext } from './wall.ts'
@@ -305,7 +306,7 @@ async function cruiseTick() {
         }
       })
     }
-    if (actions.length) {
+    if ((await sendReviews(store.tickets(), sessions)) || actions.length) {
       broadcastBoard()
       pollSessions()
     }
