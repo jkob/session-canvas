@@ -256,8 +256,8 @@ export function App() {
       ]
     })
     setNodes((current) => {
-      const selected = new Set(current.filter((n) => n.selected).map((n) => n.id))
-      return [...projectNodes, ...wallNodes, ...laneNodes, ...draftNodes, ...ticketNodes].map((node) => ({ ...node, selected: selected.has(node.id) }))
+      const old = new Map(current.map((n) => [n.id, n])) // A node rebuilt without its measured size is hidden until React Flow measures it again, which can be never.
+      return [...projectNodes, ...wallNodes, ...laneNodes, ...draftNodes, ...ticketNodes].map((node) => ({ ...node, selected: Boolean(old.get(node.id)?.selected), measured: old.get(node.id)?.measured }))
     })
   }, [board, views, sessions, selection?.ticketId])
 
