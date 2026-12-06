@@ -144,6 +144,9 @@ export interface Run {
   updatedAt: number
 }
 
+/** Returns true once a ticket is done or canceled in Linear. */
+export const ticketClosed = (ticket: { stateType: string }) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
+
 /** Returns true while a pull request is neither merged nor closed, going by GitHub when it has answered and by Linear otherwise. */
 export const prIsOpen = (pr: { status: string; merge?: MergeReadiness }) => !['merged', 'closed'].includes(pr.merge?.state ?? pr.status)
 

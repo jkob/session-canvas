@@ -1,5 +1,5 @@
 import type { Edge, Run, Session, Ticket } from '../../shared'
-import { prIsOpen, RABBIT_TEXT, sessionMatchesTicket } from '../../shared'
+import { prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -27,9 +27,9 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   if (view.run?.stage === 'needs-you') return { text: 'Testing needs you', tone: 'needs-you', paneId: null }
   if (tester?.status === 'working') return { text: 'Testing', tone: 'working', paneId: null }
   const own = view.sessions.filter((s) => s.verifierTicketId === null)
-  if (!own.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
   const rabbit = view.ticket.prs.filter(prIsOpen).map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
-  if (!rabbit) return null
+  if (!rabbit || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
+  if (!own.length) return rabbit.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
   // A review the session was given and ended its turn on is one it left for the user.
   const passed = rabbit.verdict === 'changes' || rabbit.verdict === 'skipped'
   if (passed && rabbit.sent) return { text: "CodeRabbit's review needs you", tone: 'needs-you', paneId: null }
@@ -37,7 +37,7 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   return { text: RABBIT_TEXT[rabbit.verdict], tone: waiting ? 'working' : 'needs-you', paneId: null }
 }
 
-const closed = (ticket: Ticket) => ticket.stateType === 'completed' || ticket.stateType === 'canceled'
+const closed = ticketClosed
 
 export function sessionTone(session: Session): { tone: Tone; label: string } {
   if (session.status === 'working') return { tone: 'working', label: 'Working' }

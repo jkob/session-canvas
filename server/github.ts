@@ -11,41 +11,57 @@ const COMMAND = /^\s*@coderabbitai\s+(approve|resolve)\b/im
 const ASKED = /^\s*@coderabbitai\s+(full\s+)?review\b/im
 const SKIPPED = /review skipped/i
 const RABBIT_STALL_MS = 30 * 60 * 1000
+const RABBIT_SETTLE_MS = 2 * 60 * 1000
 const rabbitRepos = new Set<string>()
-const repoOf = (url: string) => url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull/)?.[1] ?? ''
+
+/** Returns the repository and number of a GitHub pull request URL. */
+export function prParts(url: string): { repo: string; number: string } {
+  const [, repo = '', number = ''] = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/) ?? []
+  return { repo, number }
+}
+const repoOf = (url: string) => prParts(url).repo
 
 /** Returns where CodeRabbit's review of the latest commit stands, or null when CodeRabbit does not review this repository. */
-export function readRabbit(url: string, pr: any, now = Date.now()): Omit<RabbitReview, 'sent'> | null {
+export function readRabbit(url: string, pr: any, now = Date.now()): RabbitReview | null {
   const byRabbit = (item: any) => RABBIT.test(item.author?.login ?? '')
   const at = (time: unknown) => Date.parse(String(time ?? '')) || 0
-  const reviews = (pr.reviews ?? [])
+  const all = (pr.reviews ?? [])
     .filter((r: any) => byRabbit(r) && ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED'].includes(r.state))
     .sort((a: any, b: any) => at(a.submittedAt) - at(b.submittedAt))
   const comments: any[] = pr.comments ?? []
-  const present = reviews.length || comments.some(byRabbit) || (pr.statusCheckRollup ?? []).some((c: any) => /coderabbit/i.test(c.name ?? c.context ?? ''))
+  const present = all.length || comments.some(byRabbit) || (pr.statusCheckRollup ?? []).some((c: any) => /coderabbit/i.test(c.name ?? c.context ?? ''))
   if (present) rabbitRepos.add(repoOf(url))
   else if (!rabbitRepos.has(repoOf(url))) return null
+  // A reply in one of its threads reaches GitHub as a review with no body; it is not a new review round.
+  const reviews = all.filter((r: any) => r.state !== 'COMMENTED' || String(r.body ?? '').trim())
   const rounds = reviews.filter((r: any) => r.state !== 'APPROVED').length
-  const latest = reviews.at(-1)
-  if (latest?.state === 'APPROVED' && latest.commit?.oid === pr.headRefOid) {
+  const last = reviews.at(-1)
+  if (last?.state === 'APPROVED' && last.commit?.oid === pr.headRefOid) {
     // A command posted since CodeRabbit's previous review is what made it approve, so the approval does not count.
     const since = at(reviews.at(-2)?.submittedAt)
-    const forced = comments.some((c) => !byRabbit(c) && COMMAND.test(c.body ?? '') && at(c.createdAt) > since && at(c.createdAt) <= at(latest.submittedAt))
-    return { verdict: forced ? 'shortcut' : 'approved', reviewId: latest.id, rounds }
+    const forced = comments.some((c) => !byRabbit(c) && COMMAND.test(c.body ?? '') && at(c.createdAt) > since && at(c.createdAt) <= at(last.submittedAt))
+    return { verdict: forced ? 'shortcut' : 'approved', reviewId: last.id, rounds, sent: false }
   }
+  // Replies since a review that did not approve are passed on too: one may agree with the session, so it can resolve that thread.
+  const latest = last && last.state !== 'APPROVED' ? (all.filter((r: any) => at(r.submittedAt) > at(last.submittedAt)).at(-1) ?? last) : undefined
+  const sent = Boolean(latest && store.reviewSent(latest.id))
+  const askedSince = latest && comments.some((c) => !byRabbit(c) && ASKED.test(c.body ?? '') && at(c.createdAt) > at(latest.submittedAt))
   // A review of an older commit still counts until the session has seen it: it may have pushed before the review arrived.
-  if (latest && latest.state !== 'APPROVED' && (latest.commit?.oid === pr.headRefOid || !store.reviewSent(latest.id))) {
-    return { verdict: rounds > RABBIT_MAX_ROUNDS ? 'limit' : 'changes', reviewId: latest.id, rounds }
+  if (latest && !askedSince && (latest.commit?.oid === pr.headRefOid || !sent)) {
+    // CodeRabbit often approves seconds after commenting, so a fresh review is left to settle first.
+    if (now - at(latest.submittedAt) < RABBIT_SETTLE_MS) return { verdict: 'waiting', reviewId: null, rounds, sent: false }
+    return { verdict: rounds > RABBIT_MAX_ROUNDS ? 'limit' : 'changes', reviewId: latest.id, rounds, sent }
   }
-  const skip = !reviews.length && comments.filter((c) => byRabbit(c) && SKIPPED.test(c.body ?? '')).at(-1)
-  if (skip && !comments.some((c) => !byRabbit(c) && ASKED.test(c.body ?? '') && at(c.createdAt) > at(skip.createdAt))) {
-    return { verdict: 'skipped', reviewId: `skip-${skip.id}`, rounds }
+  const skipped = !reviews.length && comments.some((c) => byRabbit(c) && SKIPPED.test(c.body ?? '')) && !comments.some((c) => !byRabbit(c) && ASKED.test(c.body ?? ''))
+  if (skipped) {
+    const reviewId = `skip-${url}-${pr.headRefOid}`
+    return { verdict: 'skipped', reviewId, rounds, sent: store.reviewSent(reviewId) }
   }
   const waited = now - store.headSeenAt(url, pr.headRefOid, now)
-  return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', reviewId: null, rounds }
+  return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', reviewId: null, rounds, sent: false }
 }
 
-function judge(pr: any, rabbit: Omit<RabbitReview, 'sent'> | null): MergeReadiness {
+function judge(pr: any, rabbit: RabbitReview | null): MergeReadiness {
   if (pr.state === 'MERGED') return { state: 'merged', reason: 'Merged' }
   if (pr.state === 'CLOSED') return { state: 'closed', reason: 'Closed without merging' }
   if (pr.isDraft) return { state: 'blocked', reason: 'Draft' }
@@ -94,8 +110,7 @@ function view(url: string): Promise<MergeReadiness | null> {
         try {
           const pr = JSON.parse(stdout)
           const rabbit = readRabbit(url, pr)
-          const sent = Boolean(rabbit?.reviewId && store.reviewSent(rabbit.reviewId))
-          const verdict = { ...judge(pr, rabbit), headSha: pr.headRefOid, headBranch: pr.headRefName, ...(rabbit && { rabbit: { ...rabbit, sent } }) }
+          const verdict = { ...judge(pr, rabbit), headSha: pr.headRefOid, headBranch: pr.headRefName, ...(rabbit && { rabbit }) }
           const open = verdict.state !== 'merged' && verdict.state !== 'closed'
           const repo = repoOf(url)
           if (!open || !repo) return resolve(verdict)
