@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
 import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
+import { day } from './sharedwall.ts'
 import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
 
@@ -25,7 +26,7 @@ export function sharedEntries(projectId: number) {
 }
 
 function line(entry: WallEntry): string {
-  const who = entry.authorName ? `, ${entry.authorName} on ${new Date(entry.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''
+  const who = entry.authorName ? `, ${entry.authorName} on ${day(entry.updatedAt)}` : ''
   const why = entry.why || who ? ` (${[entry.why && `Why: ${entry.why}`, who.slice(2)].filter(Boolean).join('; ')})` : ''
   if (entry.status === 'open') return `- ${entry.question}`
   return entry.kind === 'decision' ? `- ${entry.question} → ${entry.answer}${why}` : `- ${entry.answer}${why}`

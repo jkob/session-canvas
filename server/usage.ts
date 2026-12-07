@@ -61,6 +61,8 @@ async function screen(pane: string, until: RegExp, timeoutMs: number): Promise<s
 /** Opens a short-lived Claude session, runs /usage in it and keeps what it shows. */
 export async function refreshUsage(): Promise<boolean> {
   if (probeWorkspace) return false
+  // Claims the check before the cleanup's round trip, so a second check cannot start meanwhile.
+  probeWorkspace = 'starting'
   await closeLeftoverChecks().catch(() => {})
   const cwd = worktreesDir()
   const created = await herdr('workspace.create', { cwd, label: LABEL, focus: false })
