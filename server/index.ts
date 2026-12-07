@@ -14,7 +14,7 @@ import { herdr, HerdrError } from './herdr.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
-import { syncTeamWall, teamWalls } from './teamwall.ts'
+import { shareSoon, syncSharedWall, wallDocs } from './sharedwall.ts'
 import { readFrom } from './transcript.ts'
 import { sendReviews } from './reviews.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
@@ -67,7 +67,7 @@ const board = (): BoardState => ({
   defaultRepo: config.defaultRepo,
   linearConfigured: Boolean(config.linearApiKey),
   me: viewer.me,
-  teamWalls: teamWalls(),
+  wallDocs: wallDocs(),
   reviewRequests: reviewRequests(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
@@ -144,7 +144,7 @@ async function syncOnce() {
     } catch (err) {
       console.error(`Linear sync failed for "${linear.name}":`, (err as Error).message)
     }
-    await syncTeamWall(store.project(area.id)).catch((err) => console.error(`Sharing the wall failed for "${linear.name}":`, (err as Error).message))
+    await syncSharedWall(store.project(area.id)).catch((err) => console.error(`Sharing the wall failed for "${linear.name}":`, (err as Error).message))
   }
   broadcastBoard()
   refreshPullRequests()
@@ -363,6 +363,9 @@ async function recordVerdict(ticketId: number, body: unknown) {
   await herdr('agent.prompt', { target: author.paneId, text: failureMessage(ticket, report) })
 }
 
+/** The user as the author of a wall entry they write or confirm. */
+const author = () => ({ authorId: viewer.me?.id ?? null, authorName: viewer.me?.name ?? null })
+
 /** Resolves which project a wall request is about: a project boss names it, a ticket session is matched by folder. */
 function wallProject(projectId: unknown, cwd: unknown): { project: Project; source: string } | null {
   const named = projectId ? store.project(Number(projectId)) : undefined
@@ -439,9 +442,10 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (!store.project(Number(body.projectId))) throw new HttpError(404, 'Project not found')
       store.addWallEntry({
         projectId: Number(body.projectId), kind, question, answer, why: text(body.why),
-        status: answer ? 'active' : 'open', source: 'you', replacedBy: null,
+        status: answer ? 'active' : 'open', source: 'you', replacedBy: null, ...author(),
       })
       broadcastBoard()
+      shareSoon(Number(body.projectId), broadcastBoard)
       return { ok: true }
     }
     case 'POST wall/:id': {
@@ -451,8 +455,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         const words = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
         const [question, answer] = id === 'decide' ? [words(body.text, 600), words(body.answer, 600)] : [null, words(body.text, 600)]
         if (!answer || (id === 'decide' && !question)) throw new HttpError(400, id === 'decide' ? 'A decision needs a question and an --answer' : 'Nothing to post')
-        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: words(body.why, 400), status: 'active', source: 'Project boss', replacedBy: null })
+        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: words(body.why, 400), status: 'active', source: 'Project boss', replacedBy: null, ...author() })
         broadcastBoard()
+        shareSoon(project.id, broadcastBoard)
         return { ok: true, posted: id === 'decide' ? 'decision' : 'reminder' }
       }
       if (id !== 'ask' && id !== 'propose') break
@@ -464,10 +469,11 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       const why = typeof body.why === 'string' && body.why.trim() ? body.why.trim().slice(0, 400) : null
       store.addWallEntry(
         id === 'ask'
-          ? { projectId: ticket.projectId, kind: 'decision', question: words, answer: null, why: null, status: 'open', source: ticket.identifier, replacedBy: null }
+          ? { projectId: ticket.projectId, kind: 'decision', question: words, answer: null, why: null, status: 'open', source: ticket.identifier, replacedBy: null, ...author() }
           : { projectId: ticket.projectId, kind: 'reminder', question: null, answer: words, why, status: 'proposed', source: ticket.identifier, replacedBy: null },
       )
       broadcastBoard()
+      if (id === 'ask') shareSoon(ticket.projectId, broadcastBoard)
       return { ok: true, posted: id === 'ask' ? 'question' : 'suggestion' }
     }
     case 'PATCH wall/:id': {
@@ -484,17 +490,21 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (next.question && entry.kind === 'reminder' && entry.status === 'proposed') next.kind = 'decision'
       if (next.kind === 'decision' ? !next.question : !next.answer) throw new HttpError(400, 'Write the text first')
       if (entry.status === 'active' && entry.answer && next.answer && next.answer !== entry.answer) {
-        const old = store.addWallEntry({ ...entry, status: 'superseded', replacedBy: entry.id }, entry.updatedAt)
+        const old = store.addWallEntry({ ...entry, status: 'superseded', replacedBy: entry.id, sharedId: null }, entry.updatedAt)
         if (!old) throw new HttpError(500, 'Could not keep the earlier answer')
       }
-      store.updateWallEntry(entry.id, { ...next, status: next.answer ? 'active' : 'open' })
+      store.updateWallEntry(entry.id, { ...next, status: next.answer ? 'active' : 'open', ...author() })
       broadcastBoard()
+      shareSoon(entry.projectId, broadcastBoard)
       return { ok: true }
     }
-    case 'DELETE wall/:id':
+    case 'DELETE wall/:id': {
+      const entry = store.wallEntry(Number(id))
       store.deleteWallEntry(Number(id))
       broadcastBoard()
+      if (entry) shareSoon(entry.projectId, broadcastBoard)
       return { ok: true }
+    }
     case 'POST usage':
       await refreshUsage()
       broadcastBoard()

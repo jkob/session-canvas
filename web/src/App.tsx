@@ -201,7 +201,8 @@ export function App() {
       data: {
         project,
         entries: board.wall.filter((entry) => entry.projectId === project.id),
-        team: board.teamWalls.filter((wall) => wall.projectId === project.id),
+        me: board.me,
+        docUrl: board.wallDocs[project.id] ?? null,
         height: Math.max(areaHeight(project), 240),
         onColumns: (columns: number) => setWallColumns((all) => (all[project.id] === columns ? all : { ...all, [project.id]: columns })),
         onEdit: (entry: WallEntry | { kind: WallEntry['kind'] }) => setWallEdit({ project, entry }),
