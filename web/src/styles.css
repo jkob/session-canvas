@@ -453,3 +453,8 @@ a.wall-entry:hover { background: var(--surface-2); }
 .ticket.is-theirs { opacity: 0.6; }
 .ticket.is-theirs:hover, .ticket.is-theirs.is-selected { opacity: 1; }
 .ticket.is-theirs.is-dimmed { opacity: 0.3; }
+.review-requests { position: relative; }
+.review-requests summary { cursor: pointer; list-style: none; }
+.review-requests ul { position: absolute; z-index: 5; top: 26px; left: 0; width: 420px; margin: 0; padding: 8px 10px; list-style: none; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; }
+.review-requests a { color: var(--accent); text-decoration: none; }
+button.is-on { border-color: var(--accent); color: var(--accent); }

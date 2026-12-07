@@ -51,6 +51,8 @@ export function App() {
     () => viewTickets(board.tickets, board.edges, sessions.filter((s) => s.bossProjectId === null), board.runs, board.me),
     [board, sessions],
   )
+  // In a project set to show only the user's tickets, other people's tickets and the arrows to them are left off the canvas.
+  const hidden = useMemo(() => new Set(views.filter((v) => v.theirs && board.projects.find((p) => p.id === v.ticket.projectId)?.onlyMine).map((v) => v.ticket.id)), [views, board.projects])
   const linked = useMemo(() => new Set(views.flatMap((v) => v.sessions.map((s) => s.paneId))), [views])
   const otherSessions = sessions.filter((s) => !linked.has(s.paneId) && s.bossProjectId === null)
   const bossProject = board.projects.find((p) => p.id === selection?.bossProjectId) ?? null
@@ -116,7 +118,7 @@ export function App() {
 
   const edges: FlowEdge[] = useMemo(
     () =>
-      graph.direct.map(({ from, to }) => {
+      graph.direct.filter(({ from, to }) => !hidden.has(from.ticket.id) && !hidden.has(to.ticket.id)).map(({ from, to }) => {
         const open = from.tone !== 'done'
         const hot = related?.has(from.ticket.id) && related.has(to.ticket.id)
         const color = `var(--${hot ? 'accent' : open ? 'amber' : 'grey'})`
@@ -129,7 +131,7 @@ export function App() {
           zIndex: hot ? 2 : 1,
         }
       }),
-    [graph, related],
+    [graph, related, hidden],
   )
   const draftEdges: FlowEdge[] = useMemo(
     () =>
@@ -180,6 +182,12 @@ export function App() {
           onCruise: (on: boolean) => api('POST', `/projects/${project.id}/cruise`, { scope: PROJECT_SCOPE, on }).catch(alertError),
           bossStatus: sessions.find((s) => s.bossProjectId === project.id)?.status ?? null,
           onResized: (w: number, h: number) => api('PATCH', `/projects/${project.id}`, { w, h }),
+          theirs: mine.filter((v) => v.theirs).length,
+          onOnlyMine: () => api('PATCH', `/projects/${project.id}`, { onlyMine: !project.onlyMine }).catch(alertError),
+          reviews: board.reviewRequests.flatMap((request) => {
+            const ticket = mine.find((v) => v.ticket.prs.some((pr) => pr.url === request.url))?.ticket
+            return ticket ? [{ ...request, identifier: ticket.identifier }] : []
+          }),
         },
       }
     })
@@ -226,7 +234,7 @@ export function App() {
         },
       ]
     })
-    const ticketNodes: Node[] = views.map((view) => ({
+    const ticketNodes: Node[] = views.filter((view) => !hidden.has(view.ticket.id)).map((view) => ({
       id: `t-${view.ticket.id}`,
       type: 'ticket',
       parentId: `p-${view.ticket.projectId}`,
@@ -267,7 +275,7 @@ export function App() {
       const old = new Map(current.map((n) => [n.id, n])) // A node rebuilt without its measured size is hidden until React Flow measures it again, which can be never.
       return [...projectNodes, ...wallNodes, ...laneNodes, ...draftNodes, ...ticketNodes].map((node) => ({ ...node, selected: Boolean(old.get(node.id)?.selected), measured: old.get(node.id)?.measured }))
     })
-  }, [board, views, sessions, selection?.ticketId, wallColumns])
+  }, [board, views, sessions, selection?.ticketId, wallColumns, hidden])
 
   const needsYou = sessions.filter((s) => s.status !== 'working').length
   const working = sessions.length - needsYou

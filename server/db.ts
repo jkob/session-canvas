@@ -110,6 +110,7 @@ const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name:
 if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
+if (!(db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).some((c) => c.name === 'onlyMine')) db.exec('alter table projects add column onlyMine integer not null default 0')
 if (!ticketColumns.includes('assigneeId')) db.exec('alter table tickets add column assigneeId text')
 if (!ticketColumns.includes('assigneeAvatar')) db.exec('alter table tickets add column assigneeAvatar text')
 
@@ -123,6 +124,8 @@ for (const column of ['source', 'sourceRef', 'sourceLabel', 'ticketKey']) {
 
 const all = <T>(sql: string, ...args: any[]) => db.prepare(sql).all(...args) as T[]
 const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args)
+
+const toProject = (row: Project): Project => ({ ...row, onlyMine: Boolean(row.onlyMine) })
 
 type TicketRow = Omit<Ticket, 'prs'> & { prs: string }
 const toTicket = (row: TicketRow): Ticket => ({ ...row, prs: JSON.parse(row.prs) })
@@ -197,8 +200,8 @@ export const store = {
     run('delete from seen where at < ?', Date.now() - 30 * 24 * 60 * 60 * 1000)
   },
 
-  projects: () => all<Project>('select * from projects order by id'),
-  project: (id: number) => all<Project>('select * from projects where id = ?', id)[0],
+  projects: () => all<Project>('select * from projects order by id').map(toProject),
+  project: (id: number) => all<Project>('select * from projects where id = ?', id).map(toProject)[0],
   tickets: () => all<TicketRow>('select * from tickets order by id').map(toTicket),
   ticket: (id: number): Ticket | undefined => all<TicketRow>('select * from tickets where id = ?', id).map(toTicket)[0],
   projectTickets: (projectId: number) => all<TicketRow>('select * from tickets where projectId = ?', projectId).map(toTicket),
@@ -216,7 +219,7 @@ export const store = {
   },
   edges: () => all<Edge>('select * from edges'),
 
-  createProject(p: Omit<Project, 'id' | 'syncedAt'>): Project {
+  createProject(p: Omit<Project, 'id' | 'syncedAt' | 'onlyMine'>): Project {
     const { lastInsertRowid } = run(
       'insert into projects (name, linearProjectId, linearUrl, repoPath, x, y, w, h) values (?,?,?,?,?,?,?,?)',
       p.name, p.linearProjectId, p.linearUrl, p.repoPath, p.x, p.y, p.w, p.h,
@@ -225,9 +228,10 @@ export const store = {
   },
 
   updateProject(id: number, patch: Partial<Project>) {
-    const allowed = ['name', 'repoPath', 'x', 'y', 'w', 'h', 'syncedAt'] as const
+    const allowed = ['name', 'repoPath', 'x', 'y', 'w', 'h', 'syncedAt', 'onlyMine'] as const
     for (const key of allowed) {
-      if (patch[key] !== undefined) run(`update projects set ${key} = ? where id = ?`, patch[key], id)
+      const value = patch[key]
+      if (value !== undefined) run(`update projects set ${key} = ? where id = ?`, typeof value === 'boolean' ? Number(value) : value, id)
     }
   },
 

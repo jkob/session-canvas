@@ -28,6 +28,15 @@ export interface Project {
   w: number
   h: number
   syncedAt: number | null
+  /** Hides tickets other people have, in a project shared with them. */
+  onlyMine: boolean
+}
+
+/** An open pull request waiting for the user's review on GitHub. */
+export interface ReviewRequest {
+  url: string
+  title: string
+  author: string
 }
 
 export interface PullRequest {
@@ -203,6 +212,7 @@ export interface BoardState {
   linearConfigured: boolean
   me: Person | null
   teamWalls: TeamWall[]
+  reviewRequests: ReviewRequest[]
 }
 
 /** A wall entry as it is shared with teammates, without the fields that only matter on one machine. */

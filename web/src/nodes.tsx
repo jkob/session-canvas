@@ -1,13 +1,13 @@
 import { Handle, NodeResizer, Position, type NodeProps, type Node } from '@xyflow/react'
 import { createContext, useContext } from 'react'
-import type { Cruise, DraftTicket, Lane, MergeReadiness, Plan, Project, PullRequest } from '../../shared'
+import type { Cruise, DraftTicket, Lane, MergeReadiness, Plan, Project, PullRequest, ReviewRequest } from '../../shared'
 import { openHeads, testIsStale } from '../../shared'
 import { Avatar, MergeBadge, VerifyBadge } from './icons'
 import type { TicketView } from './status'
 import { Wall } from './Wall'
 
 export type ProjectNode = Node<
-  { project: Project; needsYou: number; working: number; questions: number; onBoss: () => void; bossStatus: string | null; cruise: Cruise | null; onCruise: (on: boolean) => void; onSync: () => void; onTidy: () => void; onEdit: () => void; plan: Plan | null; canScope: boolean; onScope: () => void; onApprove: () => void; onDiscard: () => void; onResized: (w: number, h: number) => void },
+  { project: Project; needsYou: number; working: number; questions: number; onBoss: () => void; bossStatus: string | null; cruise: Cruise | null; onCruise: (on: boolean) => void; onSync: () => void; onTidy: () => void; onEdit: () => void; plan: Plan | null; canScope: boolean; onScope: () => void; onApprove: () => void; onDiscard: () => void; onResized: (w: number, h: number) => void; theirs: number; onOnlyMine: () => void; reviews: Array<ReviewRequest & { identifier: string }> },
   'project'
 >
 export type TicketNode = Node<{ view: TicketView; selected: boolean; onOpen: () => void }, 'ticket'>
@@ -83,7 +83,27 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
             Scope this project
           </button>
         )}
+        {data.reviews.length > 0 && (
+          <details className="review-requests nodrag nopan">
+            <summary className="count questions">{data.reviews.length} to review</summary>
+            <ul>
+              {data.reviews.map((review) => (
+                <li key={review.url}>
+                  <a href={review.url} target="_blank" rel="noreferrer">
+                    {review.identifier} · {review.title}
+                  </a>
+                  <span className="hint"> by {review.author}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <span className="spacer" />
+        {(data.theirs > 0 || project.onlyMine) && (
+          <button className={`ghost nodrag${project.onlyMine ? ' is-on' : ''}`} onClick={data.onOnlyMine} title={project.onlyMine ? "Show other people's tickets again" : `Hide the ${data.theirs} tickets other people have`}>
+            {project.onlyMine ? 'Only mine' : 'Everyone'}
+          </button>
+        )}
         <CruiseButton cruise={data.cruise} onCruise={data.onCruise} what="the whole project, milestone by milestone" />
         <button className="boss-button nodrag" onClick={data.onBoss} title="Open this project's boss session">
           <span className={`dot${data.bossStatus ? (data.bossStatus === 'working' ? ' tone-working' : ' tone-needs-you') : ''}`} />

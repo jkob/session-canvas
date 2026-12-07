@@ -9,7 +9,7 @@ import { PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
 import { config, expand, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
-import { mergeReadiness, refreshReadiness } from './github.ts'
+import { mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
@@ -68,6 +68,7 @@ const board = (): BoardState => ({
   linearConfigured: Boolean(config.linearApiKey),
   me: viewer.me,
   teamWalls: teamWalls(),
+  reviewRequests: reviewRequests(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -152,6 +153,7 @@ async function syncOnce() {
 function refreshPullRequests() {
   const urls = store.tickets().flatMap((ticket) => ticket.prs.map((pr) => pr.url))
   refreshReadiness(urls).then((changed) => changed && broadcastBoard())
+  refreshReviewRequests().then((changed) => changed && broadcastBoard())
 }
 
 function syncAll(): Promise<void> {
@@ -503,6 +505,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         y: body.y,
         w: body.w,
         h: body.h,
+        onlyMine: typeof body.onlyMine === 'boolean' ? body.onlyMine : undefined,
       })
       broadcastBoard()
       return store.project(Number(id))
