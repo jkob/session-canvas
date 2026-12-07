@@ -12,7 +12,7 @@ type Hit =
   | { kind: 'pr'; key: string; pr: PullRequest; view: TicketView | null }
   | { kind: 'wall'; key: string; entry: WallEntry }
 
-/** Scores how well one search word matches some text; 0 means no match. Loose matching also accepts the word's letters spread out in order. */
+/** Scores how well one search word matches some text, 0 for none; loose also accepts its letters spread out in order. */
 function wordScore(word: string, text: string, loose = true): number {
   const at = text.indexOf(word)
   if (at === 0) return 90
@@ -167,7 +167,7 @@ export function Search({ views, projects, wall, reviewRequests, onPick, onPickWa
     setOpen(false)
     input.current?.blur()
   }
-  /** Opens a hit: a ticket, the ticket a pull request belongs to, or a wall entry where it sits. A pull request with no ticket, or one asked for on GitHub, opens there. */
+  /** Opens a hit where it sits on the canvas, or on GitHub for a pull request with no ticket or when asked. */
   const pick = (hit: Hit | undefined, onGitHub = false) => {
     if (!hit) return
     if (hit.kind === 'ticket') onPick(hit.view.ticket.id)
