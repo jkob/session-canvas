@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import type { MergeReadiness, RabbitReview } from '../shared.ts'
+import type { MergeReadiness, RabbitReview, ReviewRequest } from '../shared.ts'
 import { RABBIT_MAX_ROUNDS, RABBIT_TEXT } from '../shared.ts'
 import { store } from './db.ts'
 
@@ -126,6 +126,26 @@ function view(url: string): Promise<MergeReadiness | null> {
 }
 
 export const mergeReadiness = (url: string) => readiness.get(url)
+
+let requests: ReviewRequest[] = []
+export const reviewRequests = () => requests
+
+/** Asks GitHub which open pull requests wait for the user's review, and returns true when that changed. */
+export function refreshReviewRequests(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile('gh', ['search', 'prs', '--review-requested=@me', '--state=open', '--json', 'url,title,author', '--limit', '100'], { timeout: 20000 }, (err, stdout) => {
+      if (err) return resolve(false)
+      try {
+        const next: ReviewRequest[] = JSON.parse(stdout).map((pr: any) => ({ url: pr.url, title: pr.title, author: pr.author?.login ?? 'someone' }))
+        const changed = JSON.stringify(next) !== JSON.stringify(requests)
+        requests = next
+        resolve(changed)
+      } catch {
+        resolve(false)
+      }
+    })
+  })
+}
 
 /** Records that CodeRabbit's latest review of a pull request has been passed to its session. */
 export function markReviewSent(url: string) {
