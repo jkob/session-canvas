@@ -37,7 +37,9 @@ function section(title: string, entries: SharedWallEntry[]): string {
 
 // A teammate's open questions are theirs to answer, so only their settled entries reach the user's sessions.
 const teamSections = (walls: TeamWall[]) =>
-  walls.map((wall) => section(`From ${wall.author.name}'s wall (a teammate on this project; where it conflicts with a decision above, ask the user):`, wall.entries.filter((e) => e.status === 'active'))).join('')
+  walls
+    .map((wall) => section(`From ${wall.author.name}'s wall (a teammate on this project; where it conflicts with a decision above, ask the user):`, wall.entries.filter((e) => e.status === 'active').slice(0, WALL_SHARE_LIMIT)))
+    .join('')
 
 function body(settled: WallEntry[], open: WallEntry[], team: TeamWall[] = []): string {
   return [

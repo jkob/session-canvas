@@ -75,6 +75,8 @@ export function plan(state: State): Action[] {
   }
 
   // Tickets someone else has are theirs: cruise neither starts them nor waits for them to move on or finish.
+  // Until Linear has said who the user is, every assigned ticket would look like someone else's, so cruise waits.
+  if (!state.me) return actions
   const workable = (ticket: Ticket) => ticketOwner(ticket, state.me) !== 'other'
   for (const cruise of state.cruises.filter((c) => c.status === 'on')) {
     const all = state.tickets.filter((t) => t.projectId === cruise.projectId && workable(t))
@@ -103,7 +105,7 @@ export function plan(state: State): Action[] {
       if (implementers(ticket, state.sessions).length || openBlockers(ticket).length || !settled) continue
       if (run?.stage === 'needs-you') continue
       const untouched = ticket.stateType === 'backlog' || ticket.stateType === 'unstarted'
-      if (!untouched && !run?.attempts) continue
+      if (!untouched && !run?.attempts && !run?.byCruise) continue
       if (run && run.attempts >= MAX_ATTEMPTS) {
         actions.push({ type: 'pause', cruise, reason: `${ticket.identifier}: ${MAX_ATTEMPTS} sessions ended without a pull request.` })
         break

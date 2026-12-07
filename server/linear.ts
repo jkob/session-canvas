@@ -79,11 +79,13 @@ export interface LinearDocument {
   creator: Person | null
 }
 
-/** Returns the documents attached to a Linear project. */
-export async function projectDocuments(projectId: string): Promise<LinearDocument[]> {
+/** Returns the documents in a Linear project whose title starts with the given text. */
+export async function projectDocuments(projectId: string, titleStart: string): Promise<LinearDocument[]> {
   const data = await gql<{ project: { documents: { nodes: Array<Omit<LinearDocument, 'creator'> & { creator: LinearUser | null }> } } }>(
-    `query ($id: String!) { project(id: $id) { documents(first: 50) { nodes { id title content url updatedAt creator { id displayName avatarUrl } } } } }`,
-    { id: projectId },
+    `query ($id: String!, $title: String!) { project(id: $id) { documents(first: 100, filter: { title: { startsWith: $title } }) {
+      nodes { id title content url updatedAt creator { id displayName avatarUrl } }
+    } } }`,
+    { id: projectId, title: titleStart },
   )
   return data.project.documents.nodes.map((doc) => ({ ...doc, creator: person(doc.creator) }))
 }

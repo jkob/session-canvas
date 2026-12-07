@@ -318,8 +318,12 @@ async function cruiseTick() {
     for (const action of actions) {
       await perform(action).catch((err) => {
         console.error(`Cruise could not ${action.type}:`, (err as Error).message)
-        // Someone else took the ticket since the last sync; the next plan leaves it alone.
-        if ((err as HttpError).code === 'assigned') return
+        // Someone else took the ticket since the last sync: undo the attempt, and the next plan leaves the ticket alone.
+        if ((err as HttpError).code === 'assigned' && action.type === 'start') {
+          const run = store.run(action.ticket.id)
+          if (run) store.saveRun(action.ticket.id, { attempts: Math.max(0, run.attempts - 1) })
+          return
+        }
         if (action.type === 'start' || action.type === 'verify') {
           store.saveRun(action.ticket.id, { stage: 'needs-you', note: `Could not ${action.type === 'start' ? 'start a session' : 'start the verifier'}: ${(err as Error).message}` })
         }
