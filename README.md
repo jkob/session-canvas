@@ -10,7 +10,7 @@ It runs on your own machine and controls your own sessions: it types into them, 
 - Node 22 or newer (the server uses the built-in `node:sqlite`).
 - [herdr](https://github.com/herdrdev/herdr), running. The canvas talks to its socket at `~/.config/herdr/herdr.sock` (on Windows, the named pipe for `%APPDATA%\herdr\herdr.sock`).
 - Claude Code.
-- A personal Linear API key: Linear › Settings › Security & access › Personal API keys.
+- A personal Linear API key with write access: Linear › Settings › Security & access › Personal API keys. The canvas assigns tickets to you when work starts on them.
 - For cruise: the Claude in Chrome extension (the verifier tests features in Chrome).
 
 ## Set up
@@ -67,7 +67,8 @@ Everything works the same as on macOS, with these differences:
 - **The wall.** Decisions (with a why), reminders and open questions per project, shown left of the project. Sessions get them through the hooks above and can post with `bin/wall.mjs ask|propose`. Their suggestions need your confirmation before they are shared.
 - **Project boss.** One Claude session per project, started in the repo root. It is the project's knowledge base and where you discuss direction; it does not implement tickets.
 - **Scope this project.** On a project without tickets, starts the boss as a scoping session (`SCOPE_MODEL`, `SCOPE_EFFORT`). It reads the spec in Linear and the code, asks you how to build it, posts the answers to the wall and shows a draft plan as dashed cards. Nothing is created in Linear until you approve the plan.
-- **Cruise.** Per project or milestone: starts unblocked tickets assigned to you or nobody, up to `CRUISE_MAX_SESSIONS` at a time, until each has a pull request ready to merge and verified. A separate verifier session tests each ticket in Chrome, one at a time, and only once CodeRabbit has approved its pull request (in repositories CodeRabbit reviews). Cruise never merges.
+- **Shared projects.** Starting work on a ticket assigns it to you in Linear, after checking that nobody else took it in the meantime; a ticket someone else has asks before taking it over. Other people's tickets show their avatar and name and are dimmed, and a ticket blocked by someone else's names who has the blocker.
+- **Cruise.** Per project or milestone: starts unblocked tickets assigned to you or nobody, leaves other people's tickets alone (it neither starts them nor waits for them to move to the next milestone), up to `CRUISE_MAX_SESSIONS` at a time, until each has a pull request ready to merge and verified. A separate verifier session tests each ticket in Chrome, one at a time, and only once CodeRabbit has approved its pull request (in repositories CodeRabbit reviews). Cruise never merges.
 - **CodeRabbit.** When CodeRabbit reviews a ticket's pull request without approving it, the canvas passes the review to the ticket's session once it is free. The session fixes what CodeRabbit is right about, replies where it disagrees, resolves only threads it fixed or CodeRabbit agreed to, and asks for a new review; calls that are yours it brings to you. Until CodeRabbit approves, the ticket shows "Waiting for CodeRabbit" instead of waiting for you. It comes back to you when CodeRabbit approves, when the session asks you something, when CodeRabbit has not reviewed the latest commit in 30 minutes, after 8 rounds, or when an approval followed an `@coderabbitai approve` or `resolve` command.
 - **Usage meters.** How much of each Claude limit is used and the time until it resets, read every `USAGE_EVERY_MINUTES` by opening a short-lived session and running `/usage`.
 

@@ -99,6 +99,10 @@ function Conversation({ items }: { items: TranscriptItem[] }) {
   )
 }
 
+/** Asks whether to take over a ticket someone else is assigned to, when the server refused to start work on it. */
+const takesOver = (err: unknown) =>
+  err instanceof ApiError && err.code === 'assigned' && window.confirm(`${err.message}. Take it over? It will be assigned to you in Linear.`)
+
 export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcript, onPickSession, onClose, onLocate, width, onResize, sessionTabSignal }: Props) {
   const [tab, setTab] = useState<'session' | 'linear'>('session')
   const subjectId = view ? `t${view.ticket.id}` : boss ? `b${boss.project.id}` : null
@@ -199,7 +203,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     }
   }, [paneId, blocked])
 
-  const call = async (path: string, body: unknown, onDone?: () => void) => {
+  const call = async (path: string, body: Record<string, unknown>, onDone?: () => void): Promise<void> => {
     if (!paneId) return
     setBusy(true)
     setError(null)
@@ -207,6 +211,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       await api('POST', `/sessions/${encodeURIComponent(paneId)}/${path}`, body)
       onDone?.()
     } catch (err) {
+      if (!body.takeOver && takesOver(err)) return await call(path, { ...body, takeOver: true }, onDone)
       const blockedReply = err instanceof ApiError && err.code === 'agent_blocked'
       setError(blockedReply ? 'The session is asking a question. Answer it above first.' : (err as Error).message)
     } finally {
@@ -223,13 +228,14 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     })
   }
 
-  const startSession = async (implement: boolean) => {
+  const startSession = async (implement: boolean, takeOver = false): Promise<void> => {
     if (!view) return
     setBusy(true)
     setError(null)
     try {
-      await api('POST', `/tickets/${view.ticket.id}/start`, { implement })
+      await api('POST', `/tickets/${view.ticket.id}/start`, { implement, takeOver })
     } catch (err) {
+      if (!takeOver && takesOver(err)) return await startSession(implement, true)
       setError((err as Error).message)
     } finally {
       setBusy(false)

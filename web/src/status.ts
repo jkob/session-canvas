@@ -1,5 +1,5 @@
-import type { Edge, Run, Session, Ticket } from '../../shared'
-import { prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed } from '../../shared'
+import type { Edge, Person, Run, Session, Ticket } from '../../shared'
+import { prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -11,6 +11,8 @@ export interface TicketView {
   openBlockers: string[]
   run: Run | null
   child: ChildStatus | null
+  /** True when someone else has the ticket and none of the user's sessions work on it. */
+  theirs: boolean
 }
 
 export interface ChildStatus {
@@ -47,7 +49,7 @@ export function sessionTone(session: Session): { tone: Tone; label: string } {
 }
 
 /** Works out what each ticket should show from its sessions, Linear state and blockers. */
-export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[], runs: Run[] = []): TicketView[] {
+export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[], runs: Run[] = [], me: Person | null = null): TicketView[] {
   const byIdentifier = new Map(tickets.map((t) => [t.identifier, t]))
   return tickets.map((ticket) => {
     const mine = sessions.filter((session) => sessionMatchesTicket(session, ticket))
@@ -55,7 +57,8 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
       .filter((edge) => edge.projectId === ticket.projectId && edge.blocked === ticket.identifier)
       .map((edge) => byIdentifier.get(edge.blocker))
       .filter((blocker): blocker is Ticket => Boolean(blocker) && !closed(blocker!))
-      .map((blocker) => blocker.identifier)
+    // Naming who has a blocker tells the user whom to ask about it.
+    const named = openBlockers.map((b) => (ticketOwner(b, me) === 'other' ? `${b.identifier} (${b.assignee})` : b.identifier))
 
     const run = runs.find((r) => r.ticketId === ticket.id) ?? null
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
@@ -73,9 +76,10 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     else if (closed(ticket)) [tone, label] = ['done', ticket.stateName]
     else if (openBlockers.length) {
       tone = 'blocked-dep'
-      label = openBlockers.length >= 3 ? `Blocked by ${openBlockers.length} tickets` : `Blocked by ${openBlockers.join(', ')}`
+      label = openBlockers.length >= 3 ? `Blocked by ${openBlockers.length} tickets` : `Blocked by ${named.join(', ')}`
     }
-    else [tone, label] = ['ready', 'No session']
-    return { ticket, sessions: mine, tone, label, openBlockers, run, child }
+    else [tone, label] = ['ready', ticketOwner(ticket, me) === 'other' ? `Assigned to ${ticket.assignee}` : 'No session']
+    const theirs = ticketOwner(ticket, me) === 'other' && !own.length
+    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs }
   })
 }
