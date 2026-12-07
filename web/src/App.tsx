@@ -47,7 +47,7 @@ export function App() {
   const { board, sessions, herdrError, connected, transcript } = useLive(watched)
 
   const views = useMemo(
-    () => viewTickets(board.tickets, board.edges, sessions.filter((s) => s.bossProjectId === null), board.runs),
+    () => viewTickets(board.tickets, board.edges, sessions.filter((s) => s.bossProjectId === null), board.runs, board.me),
     [board, sessions],
   )
   const linked = useMemo(() => new Set(views.flatMap((v) => v.sessions.map((s) => s.paneId))), [views])

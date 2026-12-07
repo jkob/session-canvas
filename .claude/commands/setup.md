@@ -28,7 +28,7 @@ Never ask them to paste the Linear key into this conversation: it would end up i
 
 1. If `.env` already exists, show which settings it has (never print `LINEAR_API_KEY`) and ask whether to update it or leave it.
 2. Write `.env` from `.env.example` with their answers, leaving `LINEAR_API_KEY=` empty.
-3. Ask them to create a personal API key in Linear (Settings › Security & access › Personal API keys), paste it after `LINEAR_API_KEY=` in `.env` themselves, and tell you when it is done.
+3. Ask them to create a personal API key in Linear (Settings › Security & access › Personal API keys) with write access, since the canvas assigns tickets to them when work starts, paste it after `LINEAR_API_KEY=` in `.env` themselves, and tell you when it is done.
 4. Check the key without printing it. Read only that line; never source `.env` in the shell, because values with spaces such as `CLAUDE_CMD` would run as commands:
    `curl -s https://api.linear.app/graphql -H "Authorization: $(grep '^LINEAR_API_KEY=' .env | cut -d= -f2-)" -H 'Content-Type: application/json' -d '{"query":"{ viewer { displayName email } }"}'`
    Tell them which Linear name the key belongs to. The canvas uses that name to decide which tickets are theirs, so it must be their own key, not a shared one.

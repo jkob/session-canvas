@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Cruise, Run, Session, Ticket, VerifyReport } from '../shared.ts'
-import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale, ticketClosed } from '../shared.ts'
+import type { Cruise, Person, Run, Session, Ticket, VerifyReport } from '../shared.ts'
+import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale, ticketClosed, ticketOwner } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
@@ -29,7 +29,7 @@ interface State {
   lanes: Array<{ projectId: number; milestoneId: string; sortOrder: number }>
   cruises: Cruise[]
   runs: Run[]
-  me: string | null
+  me: Person | null
 }
 
 const closed = ticketClosed
@@ -74,15 +74,18 @@ export function plan(state: State): Action[] {
     if (ticket) actions.push({ type: 'verify', ticket })
   }
 
+  // Tickets someone else has are theirs: cruise neither starts them nor waits for them to move on or finish.
+  const workable = (ticket: Ticket) => ticketOwner(ticket, state.me) !== 'other'
   for (const cruise of state.cruises.filter((c) => c.status === 'on')) {
-    const all = state.tickets.filter((t) => t.projectId === cruise.projectId)
+    const all = state.tickets.filter((t) => t.projectId === cruise.projectId && workable(t))
     let scope = all.filter((t) => (t.milestoneId ?? '') === cruise.scope)
     if (cruise.scope === PROJECT_SCOPE) {
       const order = state.lanes.filter((l) => l.projectId === cruise.projectId).sort((a, b) => a.sortOrder - b.sortOrder)
       const current = order.find((lane) => all.some((t) => (t.milestoneId ?? '') === lane.milestoneId && !complete(t)))
       scope = order.length ? all.filter((t) => current && (t.milestoneId ?? '') === current.milestoneId) : all
     }
-    if (all.length && (cruise.scope === PROJECT_SCOPE ? all : scope).every(closed)) {
+    const synced = state.tickets.some((t) => t.projectId === cruise.projectId)
+    if (synced && (cruise.scope === PROJECT_SCOPE ? all : scope).every(closed)) {
       actions.push({ type: 'finish', cruise })
       continue
     }
@@ -99,9 +102,8 @@ export function plan(state: State): Action[] {
       }
       if (implementers(ticket, state.sessions).length || openBlockers(ticket).length || !settled) continue
       if (run?.stage === 'needs-you') continue
-      const mine = !ticket.assignee || ticket.assignee === state.me
       const untouched = ticket.stateType === 'backlog' || ticket.stateType === 'unstarted'
-      if (!mine || (!untouched && !run?.attempts)) continue
+      if (!untouched && !run?.attempts) continue
       if (run && run.attempts >= MAX_ATTEMPTS) {
         actions.push({ type: 'pause', cruise, reason: `${ticket.identifier}: ${MAX_ATTEMPTS} sessions ended without a pull request.` })
         break

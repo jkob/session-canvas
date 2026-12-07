@@ -89,6 +89,8 @@ export interface Ticket {
   stateName: string
   stateType: string
   assignee: string | null
+  assigneeId: string | null
+  assigneeAvatar: string | null
   milestoneId: string | null
   prs: PullRequest[]
   x: number
@@ -199,6 +201,21 @@ export interface BoardState {
   plans: Plan[]
   defaultRepo: string
   linearConfigured: boolean
+  me: Person | null
+}
+
+/** A Linear user: the key's owner, or a ticket's assignee. */
+export interface Person {
+  id: string
+  name: string
+  avatar: string | null
+}
+
+/** Says whose a ticket is: the user's, nobody's or someone else's, by Linear user ID and by name for tickets synced before IDs were kept. */
+export function ticketOwner(ticket: Pick<Ticket, 'assignee' | 'assigneeId'>, me: Person | null): 'me' | 'nobody' | 'other' {
+  if (!ticket.assignee && !ticket.assigneeId) return 'nobody'
+  if (!me) return 'other'
+  return (ticket.assigneeId ? ticket.assigneeId === me.id : ticket.assignee === me.name) ? 'me' : 'other'
 }
 
 export interface TranscriptItem {

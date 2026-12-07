@@ -105,6 +105,12 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
   )
 }
 
+/** A round profile picture, or the person's initials when Linear has none. */
+export function Avatar({ name, url }: { name: string; url: string | null }) {
+  const initials = name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+  return url ? <img className="avatar" src={url} alt="" referrerPolicy="no-referrer" /> : <span className="avatar">{initials}</span>
+}
+
 export function TicketCard({ data }: NodeProps<TicketNode>) {
   const { view, selected } = data
   const { ticket } = view
@@ -112,7 +118,7 @@ export function TicketCard({ data }: NodeProps<TicketNode>) {
   const dimmed = related !== null && !related.has(ticket.id)
   const merge = ticketMerge(ticket.prs)
   return (
-    <div className={`ticket tone-${view.tone}${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}`} onClick={data.onOpen}>
+    <div className={`ticket tone-${view.tone}${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${view.theirs ? ' is-theirs' : ''}`} onClick={data.onOpen}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="ticket-top">
         <span className="dot" />
@@ -121,6 +127,7 @@ export function TicketCard({ data }: NodeProps<TicketNode>) {
       </div>
       <div className="ticket-title">{ticket.title}</div>
       <div className="ticket-status">
+        {view.theirs && <Avatar name={ticket.assignee ?? ''} url={ticket.assigneeAvatar} />}
         {view.label}
         {view.sessions.length > 1 && ` · ${view.sessions.length} sessions`}
       </div>

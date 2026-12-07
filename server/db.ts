@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Cruise, Edge, Lane, Project, Run, Ticket, WallEntry } from '../shared.ts'
+import type { Cruise, Edge, Lane, Person, Project, Run, Ticket, WallEntry } from '../shared.ts'
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
@@ -110,6 +110,8 @@ const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name:
 if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
+if (!ticketColumns.includes('assigneeId')) db.exec('alter table tickets add column assigneeId text')
+if (!ticketColumns.includes('assigneeAvatar')) db.exec('alter table tickets add column assigneeAvatar text')
 
 // GitHub and GitLab ticket sources were tried and removed again. A database that ran their migration
 // drops those projects (with their tickets and wall) and the columns they added, so it matches this schema.
@@ -235,16 +237,20 @@ export const store = {
 
   upsertTicket(t: Omit<Ticket, 'id'>) {
     run(
-      `insert into tickets (projectId, linearId, identifier, title, url, branchName, stateName, stateType, assignee, milestoneId, prs, x, y)
-       values (?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `insert into tickets (projectId, linearId, identifier, title, url, branchName, stateName, stateType, assignee, assigneeId, assigneeAvatar, milestoneId, prs, x, y)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict (projectId, linearId) do update set
          identifier = excluded.identifier, title = excluded.title, url = excluded.url,
          branchName = excluded.branchName, stateName = excluded.stateName,
          stateType = excluded.stateType, assignee = excluded.assignee,
+         assigneeId = excluded.assigneeId, assigneeAvatar = excluded.assigneeAvatar,
          milestoneId = excluded.milestoneId, prs = excluded.prs`,
-      t.projectId, t.linearId, t.identifier, t.title, t.url, t.branchName, t.stateName, t.stateType, t.assignee, t.milestoneId, JSON.stringify(t.prs), t.x, t.y,
+      t.projectId, t.linearId, t.identifier, t.title, t.url, t.branchName, t.stateName, t.stateType, t.assignee, t.assigneeId, t.assigneeAvatar, t.milestoneId, JSON.stringify(t.prs), t.x, t.y,
     )
   },
+
+  setAssignee: (id: number, person: Person | null) =>
+    run('update tickets set assignee = ?, assigneeId = ?, assigneeAvatar = ? where id = ?', person?.name ?? null, person?.id ?? null, person?.avatar ?? null, id),
 
   removeTicketsNotIn(projectId: number, linearIds: string[]) {
     for (const ticket of store.projectTickets(projectId)) {
