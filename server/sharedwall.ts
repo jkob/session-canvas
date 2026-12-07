@@ -69,8 +69,17 @@ const shared = (entry: WallEntry, me: { id: string; name: string }): SharedWallE
 
 const sorted = (entries: SharedWallEntry[]) => [...entries].sort((a, b) => a.id.localeCompare(b.id))
 
+const running = new Map<number, Promise<boolean>>()
+
 /** Merges a project's wall with its shared document in Linear, the newer version of each entry winning, and returns true when the local wall changed. */
-export async function syncSharedWall(project: Project): Promise<boolean> {
+export function syncSharedWall(project: Project): Promise<boolean> {
+  // Two syncs of one project at once could both create the document, so a second waits for the first.
+  const run = (running.get(project.id) ?? Promise.resolve(false)).catch(() => false).then(() => syncOnce(project))
+  running.set(project.id, run)
+  return run.finally(() => running.get(project.id) === run && running.delete(project.id))
+}
+
+async function syncOnce(project: Project): Promise<boolean> {
   const me = viewer.me
   if (!project.linearProjectId || !me) return false
   let doc = (await projectDocuments(project.linearProjectId, TITLE)).find((d) => d.title === TITLE)
