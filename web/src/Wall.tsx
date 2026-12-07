@@ -26,7 +26,7 @@ export type WallNode = Node<
 
 function Entry({ entry, me, onEdit }: { entry: WallEntry; me: Person | null; onEdit: () => void }) {
   return (
-    <button className={`wall-entry is-${entry.status}`} onClick={onEdit} title="Edit">
+    <button className={`wall-entry is-${entry.status}`} data-wall-entry={entry.id} onClick={onEdit} title="Edit">
       {entry.kind === 'decision' ? (
         <>
           <strong>{entry.question}</strong>
@@ -93,7 +93,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
         <section className="wall-open">
           <h4>Open questions</h4>
           {open.map((entry) => (
-            <div key={entry.id} className="wall-card">
+            <div key={entry.id} className="wall-card" data-wall-entry={entry.id}>
               <strong>{entry.question}</strong>
               {fromSession(entry)}
               <div className="wall-actions">
@@ -111,7 +111,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
         <section className="wall-open">
           <h4>Suggested by sessions</h4>
           {proposed.map((entry) => (
-            <div key={entry.id} className="wall-card">
+            <div key={entry.id} className="wall-card" data-wall-entry={entry.id}>
               <strong>{entry.answer}</strong>
               {entry.why && <span className="wall-why">Why: {entry.why}</span>}
               {fromSession(entry)}
