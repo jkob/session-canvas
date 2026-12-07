@@ -116,6 +116,17 @@ export function App() {
     setTimeout(() => flow.current?.setCenter(x, y, { zoom: Math.max(flow.current.getZoom(), 0.9), duration: 400 }), 150)
   }
 
+  /** Centres the canvas on a wall entry and makes it blink, so it stands out among the others. */
+  const locateEntry = (entry: WallEntry) => {
+    const box = document.querySelector<HTMLElement>(`[data-wall-entry="${entry.id}"]`)
+    if (!box || !flow.current) return
+    const rect = box.getBoundingClientRect()
+    const at = flow.current.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+    flow.current.setCenter(at.x, at.y, { zoom: Math.max(flow.current.getZoom(), 0.9), duration: 400 })
+    const accent = getComputedStyle(box).getPropertyValue('--accent').trim()
+    box.animate([{ boxShadow: `0 0 0 2px ${accent}` }, { boxShadow: `0 0 0 2px ${accent}`, offset: 0.7 }, { boxShadow: '0 0 0 2px transparent' }], { duration: 2400, easing: 'ease-out' })
+  }
+
   const edges: FlowEdge[] = useMemo(
     () =>
       graph.direct.filter(({ from, to }) => !hidden.has(from.ticket.id) && !hidden.has(to.ticket.id)).map(({ from, to }) => {
@@ -299,10 +310,13 @@ export function App() {
         <Search
           views={views}
           projects={board.projects}
+          wall={board.wall}
+          reviewRequests={board.reviewRequests}
           onPick={(ticketId) => {
             setSelection({ ticketId, paneId: null })
             locate(ticketId)
           }}
+          onPickWall={locateEntry}
         />
         <div className="topbar-side is-end">
         <UsageMeters usage={board.usage} />
