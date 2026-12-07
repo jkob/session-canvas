@@ -8,7 +8,9 @@ const TITLE = 'Session Canvas wall'
 const OLD_TITLE = 'Wall · '
 // The data block is the document's last json fence, so a fence inside an entry's text cannot be mistaken for it.
 const DATA = /```json\s*\n([\s\S]*?)\n\s*```/g
-const LIMITS = { question: 600, answer: 600, why: 400, name: 80 }
+/** The longest text a wall entry may hold, applied where entries are written, published and read back. */
+export const WALL_LIMITS = { question: 2000, answer: 2000, why: 1000, name: 80 }
+const LIMITS = WALL_LIMITS
 const docs = new Map<number, string>()
 const pending = new Map<number, ReturnType<typeof setTimeout>>()
 
