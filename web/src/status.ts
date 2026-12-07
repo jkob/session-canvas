@@ -58,12 +58,13 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
       .map((edge) => byIdentifier.get(edge.blocker))
       .filter((blocker): blocker is Ticket => Boolean(blocker) && !closed(blocker!))
     // Naming who has a blocker tells the user whom to ask about it.
-    const named = openBlockers.map((b) => (ticketOwner(b, me) === 'other' ? `${b.identifier} (${b.assignee})` : b.identifier))
+    const named = openBlockers.map((b) => (me && ticketOwner(b, me) === 'other' ? `${b.identifier} (${b.assignee})` : b.identifier))
 
     const run = runs.find((r) => r.ticketId === ticket.id) ?? null
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
     const child = childStatus({ ticket, sessions: mine, run })
+    const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
     const working = own.find((s) => s.status === 'working')
     let tone: Tone
@@ -78,8 +79,8 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
       tone = 'blocked-dep'
       label = openBlockers.length >= 3 ? `Blocked by ${openBlockers.length} tickets` : `Blocked by ${named.join(', ')}`
     }
-    else [tone, label] = ['ready', ticketOwner(ticket, me) === 'other' ? `Assigned to ${ticket.assignee}` : 'No session']
-    const theirs = ticketOwner(ticket, me) === 'other' && !own.length
+    else [tone, label] = ['ready', others ? `Assigned to ${ticket.assignee}` : 'No session']
+    const theirs = others && !own.length
     return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs }
   })
 }
