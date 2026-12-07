@@ -453,9 +453,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         const project = store.project(Number(body.project))
         if (!project || !sessions.some((s) => s.bossProjectId === project.id)) throw new HttpError(403, 'Only a running project boss can write to the wall directly')
         const words = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
-        const [question, answer] = id === 'decide' ? [words(body.text, 600), words(body.answer, 600)] : [null, words(body.text, 600)]
+        const [question, answer] = id === 'decide' ? [words(body.text, WALL_LIMITS.question), words(body.answer, WALL_LIMITS.answer)] : [null, words(body.text, WALL_LIMITS.answer)]
         if (!answer || (id === 'decide' && !question)) throw new HttpError(400, id === 'decide' ? 'A decision needs a question and an --answer' : 'Nothing to post')
-        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: words(body.why, 400), status: 'active', source: 'Project boss', replacedBy: null, ...author() })
+        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: words(body.why, WALL_LIMITS.why), status: 'active', source: 'Project boss', replacedBy: null, ...author() })
         broadcastBoard()
         shareSoon(project.id, broadcastBoard)
         return { ok: true, posted: id === 'decide' ? 'decision' : 'reminder' }
@@ -464,9 +464,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       const target = wallProject(body.project, body.cwd)
       if (!target) throw new HttpError(404, 'This folder does not belong to a ticket on the canvas')
       const ticket = { projectId: target.project.id, identifier: target.source }
-      const words = typeof body.text === 'string' ? body.text.trim().slice(0, 600) : ''
+      const words = typeof body.text === 'string' ? body.text.trim().slice(0, WALL_LIMITS.question) : ''
       if (!words) throw new HttpError(400, 'Nothing to post')
-      const why = typeof body.why === 'string' && body.why.trim() ? body.why.trim().slice(0, 400) : null
+      const why = typeof body.why === 'string' && body.why.trim() ? body.why.trim().slice(0, WALL_LIMITS.why) : null
       store.addWallEntry(
         id === 'ask'
           ? { projectId: ticket.projectId, kind: 'decision', question: words, answer: null, why: null, status: 'open', source: ticket.identifier, replacedBy: null, ...author() }

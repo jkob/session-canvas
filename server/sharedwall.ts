@@ -6,8 +6,9 @@ import { projectDocuments, saveDocument, viewer } from './linear.ts'
 const TITLE = 'Session Canvas wall'
 // Each person's own wall document from before the wall was shared; the user's becomes the shared one.
 const OLD_TITLE = 'Wall · '
-// The data block is the document's last json fence, so a fence inside an entry's text cannot be mistaken for it.
-const DATA = /```json\s*\n([\s\S]*?)\n\s*```/g
+const MARKER = '+++ Data for Session Canvas'
+// The data block is the json fence after the document's last marker, so text in an entry cannot be mistaken for it.
+const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
 /** The longest text a wall entry may hold, applied where entries are written, published and read back. */
 export const WALL_LIMITS = { question: 2000, answer: 2000, why: 1000, name: 80 }
 const LIMITS = WALL_LIMITS
@@ -30,14 +31,16 @@ export function renderWall(entries: SharedWallEntry[]): string {
     list('Decisions', live.filter((e) => e.kind === 'decision' && e.status === 'active'), (e) => `**${e.question}** ${e.answer ?? ''}`.trim()) +
     list('Reminders', live.filter((e) => e.kind === 'reminder' && e.status === 'active'), (e) => e.answer ?? '') +
     list('Open questions', live.filter((e) => e.status === 'open'), (e) => e.question ?? '') +
-    `+++ Data for Session Canvas\n\n\`\`\`json\n${JSON.stringify({ version: 2, entries })}\n\`\`\`\n\n+++\n`
+    `${MARKER}\n\n\`\`\`json\n${JSON.stringify({ version: 2, entries })}\n\`\`\`\n\n+++\n`
   )
 }
 
 /** Reads the entries back out of a shared wall document, or null when it holds none. */
 export function parseWall(content: string): SharedWallEntry[] | null {
   try {
-    const data = JSON.parse([...content.matchAll(DATA)].at(-1)?.[1] ?? '')
+    // As its own line: inside the JSON an entry's line breaks are escaped, so a copy of the marker there never matches.
+    const at = content.lastIndexOf(`\n${MARKER}\n`)
+    const data = JSON.parse(at < 0 ? '' : (content.slice(at).match(DATA)?.[1] ?? ''))
     if (data?.version !== 2 || !Array.isArray(data.entries)) return null
     const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : null)
     return data.entries
@@ -86,7 +89,13 @@ async function syncOnce(project: Project): Promise<boolean> {
   if (!project.linearProjectId || !me) return false
   let doc = (await projectDocuments(project.linearProjectId, TITLE)).find((d) => d.title === TITLE)
   doc ??= (await projectDocuments(project.linearProjectId, OLD_TITLE)).find((d) => d.creator?.id === me.id)
-  const remote = (doc && parseWall(doc.content)) ?? []
+  const parsed = doc ? parseWall(doc.content) : null
+  // A shared document whose data cannot be read is left alone: writing over it would lose everyone else's entries.
+  if (doc?.title === TITLE && !parsed) {
+    console.error(`The shared wall document for "${project.name}" could not be read, so it was not updated: ${doc.url}`)
+    return false
+  }
+  const remote = parsed ?? []
   const mine = () => store.wall().filter((entry) => entry.projectId === project.id)
 
   for (const entry of mine()) {
