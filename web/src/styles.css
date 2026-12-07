@@ -439,3 +439,8 @@ button.locate:hover:not(:disabled) { background: none; text-decoration: underlin
 .count.draft { background: var(--amber-bg); color: var(--amber); }
 .draft-dialog { width: min(560px, 100%); font-size: 14px; line-height: 1.45; }
 .draft-dialog ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+
+.avatar { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 6px; border-radius: 50%; vertical-align: -3px; object-fit: cover; background: var(--surface-2); color: var(--muted); font-size: 8px; font-weight: 600; }
+.ticket.is-theirs { opacity: 0.6; }
+.ticket.is-theirs:hover, .ticket.is-theirs.is-selected { opacity: 1; }
+.ticket.is-theirs.is-dimmed { opacity: 0.3; }

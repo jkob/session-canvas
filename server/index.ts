@@ -12,7 +12,7 @@ import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
-import { fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
+import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
 import { readFrom } from './transcript.ts'
 import { sendReviews } from './reviews.ts'
@@ -38,6 +38,7 @@ class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message)
   }
@@ -64,6 +65,7 @@ const board = (): BoardState => ({
   plans: plans(),
   defaultRepo: config.defaultRepo,
   linearConfigured: Boolean(config.linearApiKey),
+  me: viewer.me,
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -179,7 +181,15 @@ function implementPrompt(ticketId: number, template = config.startPrompt) {
     .replaceAll('{url}', ticket.url)
 }
 
-async function startTicketSession(ticketId: number, implement: boolean, promptTemplate = config.startPrompt) {
+/** Assigns a ticket to the user in Linear before work starts on it, and refuses when someone else has it unless the user takes it over. */
+async function claimTicket(ticket: Ticket, takeOver = false) {
+  const { assignee, taken } = await claimIssue(ticket.linearId, takeOver)
+  store.setAssignee(ticket.id, assignee)
+  broadcastBoard()
+  if (taken) throw new HttpError(409, `${ticket.identifier} is assigned to ${assignee!.name}`, 'assigned')
+}
+
+async function startTicketSession(ticketId: number, implement: boolean, promptTemplate = config.startPrompt, takeOver = false) {
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
   const project = store.project(ticket.projectId)
@@ -188,6 +198,7 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   if (implementers(ticket, sessions).length) {
     throw new HttpError(409, `${ticket.identifier} already has a session`)
   }
+  await claimTicket(ticket, takeOver)
   const branch = ticket.branchName ?? ticket.identifier.toLowerCase()
   const params = { cwd: repo, branch, label: ticket.identifier, focus: false, trust_repository: true }
   let created
@@ -296,11 +307,13 @@ async function cruiseTick() {
       lanes: store.lanes(),
       cruises: store.cruises(),
       runs: store.runs(),
-      me: viewer.name,
+      me: viewer.me,
     })
     for (const action of actions) {
       await perform(action).catch((err) => {
         console.error(`Cruise could not ${action.type}:`, (err as Error).message)
+        // Someone else took the ticket since the last sync; the next plan leaves it alone.
+        if ((err as HttpError).code === 'assigned') return
         if (action.type === 'start' || action.type === 'verify') {
           store.saveRun(action.ticket.id, { stage: 'needs-you', note: `Could not ${action.type === 'start' ? 'start a session' : 'start the verifier'}: ${(err as Error).message}` })
         }
@@ -587,7 +600,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return fetchIssueDetail(ticket.linearId)
     }
     case 'POST tickets/:id/start': {
-      const started = await startTicketSession(Number(id), body.implement !== false)
+      const started = await startTicketSession(Number(id), body.implement !== false, config.startPrompt, body.takeOver === true)
       pollSessions()
       return started
     }
@@ -595,9 +608,13 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'Nothing to send')
       await herdr('agent.prompt', { target: requirePane(id), text: body.text })
       return { ok: true }
-    case 'POST sessions/:id/implement':
+    case 'POST sessions/:id/implement': {
+      const ticket = store.ticket(Number(body.ticketId))
+      if (!ticket) throw new HttpError(404, 'Ticket not found')
+      await claimTicket(ticket, body.takeOver === true)
       await herdr('agent.prompt', { target: requirePane(id), text: implementPrompt(Number(body.ticketId)) })
       return { ok: true }
+    }
     case 'POST sessions/:id/keys':
       if (!Array.isArray(body.keys) || !body.keys.length || body.keys.length > 12 || !body.keys.every((k: unknown) => typeof k === 'string' && ALLOWED_KEYS.test(k))) {
         throw new HttpError(400, 'Unsupported keys')
@@ -664,7 +681,7 @@ const server = http.createServer(async (req, res) => {
     const status = err instanceof HttpError ? err.status : err instanceof HerdrError ? 409 : 500
     const code = err instanceof HerdrError ? err.code : undefined
     if (status === 500) console.error(err)
-    reply(status, { error: (err as Error).message, code })
+    reply(status, { error: (err as Error).message, code: code ?? (err as HttpError).code })
   }
 })
 

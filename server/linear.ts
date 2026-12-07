@@ -1,5 +1,5 @@
 import { config } from './config.ts'
-import type { IssueDetail, IssueEvent, Lane, PullRequest, Ticket } from '../shared.ts'
+import type { IssueDetail, IssueEvent, Lane, Person, PullRequest, Ticket } from '../shared.ts'
 import { store } from './db.ts'
 
 const COLUMN = 400
@@ -18,11 +18,19 @@ interface LinearIssue {
   url: string
   branchName: string | null
   state: { name: string; type: string }
-  assignee: { displayName: string } | null
+  assignee: LinearUser | null
   relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } }> }
   projectMilestone: { id: string } | null
   attachments: { nodes: Array<{ url: string; title: string; sourceType: string | null; metadata: any }> }
 }
+
+interface LinearUser {
+  id: string
+  displayName: string
+  avatarUrl: string | null
+}
+
+const person = (user: LinearUser | null): Person | null => (user ? { id: user.id, name: user.displayName, avatar: user.avatarUrl } : null)
 
 async function gql<T>(query: string, variables: object = {}): Promise<T> {
   if (!config.linearApiKey) throw new Error('LINEAR_API_KEY is not set in .env')
@@ -46,21 +54,33 @@ export interface LinearProject {
 
 /** Returns the started or planned Linear projects the key's owner leads or is a member of. */
 export async function myActiveProjects(): Promise<LinearProject[]> {
-  const data = await gql<{ viewer: { displayName: string }; projects: { nodes: LinearProject[] } }>(
+  const data = await gql<{ viewer: LinearUser; projects: { nodes: LinearProject[] } }>(
     `query {
-      viewer { displayName }
+      viewer { id displayName avatarUrl }
       projects(first: 100, filter: {
         status: { type: { in: ["started", "planned"] } }
         or: [{ lead: { isMe: { eq: true } } }, { members: { some: { isMe: { eq: true } } } }]
       }) { nodes { id name url } }
     }`,
   )
-  viewer.name = data.viewer.displayName
+  viewer.me = person(data.viewer)
   return data.projects.nodes
 }
 
-/** The Linear display name of the API key's owner, known after the first sync. */
-export const viewer: { name: string | null } = { name: null }
+/** The API key's owner in Linear, known after the first sync. */
+export const viewer: { me: Person | null } = { me: null }
+
+/** Assigns an issue to the key's owner before work starts on it, unless someone else has it; reads the assignee fresh so two people cannot both take it. */
+export async function claimIssue(issueId: string, takeOver: boolean): Promise<{ assignee: Person | null; taken: boolean }> {
+  if (!viewer.me) await myActiveProjects()
+  const me = viewer.me!
+  const { issue } = await gql<{ issue: { assignee: LinearUser | null } }>(`query ($id: String!) { issue(id: $id) { assignee { id displayName avatarUrl } } }`, { id: issueId })
+  const current = person(issue.assignee)
+  if (current?.id === me.id) return { assignee: current, taken: false }
+  if (current && !takeOver) return { assignee: current, taken: true }
+  await gql(`mutation ($id: String!, $me: String!) { issueUpdate(id: $id, input: { assigneeId: $me }) { success } }`, { id: issueId, me: me.id })
+  return { assignee: me, taken: false }
+}
 
 interface LinearMilestone {
   id: string
@@ -83,7 +103,7 @@ async function fetchProject(projectId: string): Promise<{ issues: LinearIssue[];
             nodes {
               id identifier title url branchName
               state { name type }
-              assignee { displayName }
+              assignee { id displayName avatarUrl }
               projectMilestone { id }
               relations(first: 25) { nodes { type relatedIssue { identifier } } }
               attachments(first: 8) { nodes { url title sourceType metadata } }
@@ -292,6 +312,8 @@ export async function syncProject(projectId: number): Promise<void> {
       stateName: issue.state.name,
       stateType: issue.state.type,
       assignee: issue.assignee?.displayName ?? null,
+      assigneeId: issue.assignee?.id ?? null,
+      assigneeAvatar: issue.assignee?.avatarUrl ?? null,
       milestoneId,
       prs: pullRequests(issue),
       ...position,
