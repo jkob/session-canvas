@@ -42,22 +42,23 @@ export function readRabbit(url: string, pr: any, now = Date.now()): RabbitReview
     const forced = comments.some((c) => !byRabbit(c) && COMMAND.test(c.body ?? '') && at(c.createdAt) > since && at(c.createdAt) <= at(last.submittedAt))
     return { verdict: forced ? 'shortcut' : 'approved', reviewId: last.id, rounds, sent: false }
   }
-  // Replies since a review that did not approve are passed on too: one may agree with the session, so it can resolve that thread.
-  const latest = last && last.state !== 'APPROVED' ? (all.filter((r: any) => at(r.submittedAt) > at(last.submittedAt)).at(-1) ?? last) : undefined
+  const asked = Math.max(0, ...comments.filter((c) => !byRabbit(c) && ASKED.test(c.body ?? '')).map((c) => at(c.createdAt)))
+  // Thread replies never wake the session: one that left a call to the user must stay waiting for it, and the re-review it asks for carries whatever is still open.
+  const latest = last && last.state !== 'APPROVED' && at(last.submittedAt) > asked ? last : undefined
   const sent = Boolean(latest && store.reviewSent(latest.id))
-  const askedSince = latest && comments.some((c) => !byRabbit(c) && ASKED.test(c.body ?? '') && at(c.createdAt) > at(latest.submittedAt))
   // A review of an older commit still counts until the session has seen it: it may have pushed before the review arrived.
-  if (latest && !askedSince && (latest.commit?.oid === pr.headRefOid || !sent)) {
+  if (latest && (latest.commit?.oid === pr.headRefOid || !sent)) {
     // CodeRabbit often approves seconds after commenting, so a fresh review is left to settle first.
     if (now - at(latest.submittedAt) < RABBIT_SETTLE_MS) return { verdict: 'waiting', reviewId: null, rounds, sent: false }
     return { verdict: rounds > RABBIT_MAX_ROUNDS ? 'limit' : 'changes', reviewId: latest.id, rounds, sent }
   }
-  const skipped = !reviews.length && comments.some((c) => byRabbit(c) && SKIPPED.test(c.body ?? '')) && !comments.some((c) => !byRabbit(c) && ASKED.test(c.body ?? ''))
+  const skipped = !reviews.length && !asked && comments.some((c) => byRabbit(c) && SKIPPED.test(c.body ?? ''))
   if (skipped) {
     const reviewId = `skip-${url}-${pr.headRefOid}`
     return { verdict: 'skipped', reviewId, rounds, sent: store.reviewSent(reviewId) }
   }
-  const waited = now - store.headSeenAt(url, pr.headRefOid, now)
+  // CodeRabbit gets 30 minutes from the later of the new commit and the latest request for a review.
+  const waited = now - Math.max(store.headSeenAt(url, pr.headRefOid, now), asked)
   return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', reviewId: null, rounds, sent: false }
 }
 
