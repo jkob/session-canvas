@@ -434,14 +434,14 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return { text: wallContext(target.project, query.get('session'), query.get('event') ?? 'SessionStart') }
     }
     case 'POST wall': {
-      const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+      const text = (value: unknown, max = 600) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
       const kind = body.kind === 'reminder' ? 'reminder' : 'decision'
       const answer = text(body.answer)
       const question = kind === 'decision' ? text(body.question) : null
       if (kind === 'decision' ? !question : !answer) throw new HttpError(400, 'Write the text first')
       if (!store.project(Number(body.projectId))) throw new HttpError(404, 'Project not found')
       store.addWallEntry({
-        projectId: Number(body.projectId), kind, question, answer, why: text(body.why),
+        projectId: Number(body.projectId), kind, question, answer, why: text(body.why, 400),
         status: answer ? 'active' : 'open', source: 'you', replacedBy: null, ...author(),
       })
       broadcastBoard()
@@ -479,13 +479,13 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     case 'PATCH wall/:id': {
       const entry = store.wallEntry(Number(id))
       if (!entry || entry.status === 'superseded') throw new HttpError(404, 'Entry not found')
-      const text = (value: unknown, fallback: string | null) =>
-        value === undefined ? fallback : typeof value === 'string' && value.trim() ? value.trim() : null
+      const text = (value: unknown, fallback: string | null, max = 600) =>
+        value === undefined ? fallback : typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null
       const next = {
         kind: entry.kind,
         question: text(body.question, entry.question),
         answer: text(body.answer, entry.answer),
-        why: text(body.why, entry.why),
+        why: text(body.why, entry.why, 400),
       }
       if (next.question && entry.kind === 'reminder' && entry.status === 'proposed') next.kind = 'decision'
       if (next.kind === 'decision' ? !next.question : !next.answer) throw new HttpError(400, 'Write the text first')
@@ -659,8 +659,6 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (session.status === 'done') {
         store.markSeen(session.terminalId, session.stateSeq)
         await pollSessions()
-// A restart in the middle of a usage check leaves its session open; close those even when usage checks are off.
-closeLeftoverChecks().catch(() => {})
       }
       return { ok: true }
     }
@@ -736,6 +734,8 @@ server.on('upgrade', (req, socket, head) => {
 })
 
 await pollSessions()
+// A restart in the middle of a usage check leaves its session open; close those even when usage checks are off.
+closeLeftoverChecks().catch(() => {})
 setInterval(pollSessions, 1000)
 setInterval(() => clients.forEach(pushTranscript), 600)
 const backgroundSync = () => syncAll().catch((err) => console.error('Linear sync failed:', err.message))
