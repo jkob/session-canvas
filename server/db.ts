@@ -249,6 +249,8 @@ export const store = {
     )
   },
 
+  setState: (id: number, state: { name: string; type: string }) => run('update tickets set stateName = ?, stateType = ? where id = ?', state.name, state.type, id),
+
   setAssignee: (id: number, person: Person | null) =>
     run('update tickets set assignee = ?, assigneeId = ?, assigneeAvatar = ? where id = ?', person?.name ?? null, person?.id ?? null, person?.avatar ?? null, id),
 

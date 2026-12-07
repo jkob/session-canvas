@@ -181,10 +181,11 @@ function implementPrompt(ticketId: number, template = config.startPrompt) {
     .replaceAll('{url}', ticket.url)
 }
 
-/** Assigns a ticket to the user in Linear before work starts on it, and refuses when someone else has it unless the user takes it over. */
+/** Assigns a ticket to the user and marks it started in Linear before work starts on it, and refuses when someone else has it unless the user takes it over. */
 async function claimTicket(ticket: Ticket, takeOver = false) {
-  const { assignee, taken } = await claimIssue(ticket.linearId, takeOver)
+  const { assignee, state, taken } = await claimIssue(ticket.linearId, takeOver)
   store.setAssignee(ticket.id, assignee)
+  store.setState(ticket.id, state)
   broadcastBoard()
   if (taken) throw new HttpError(409, `${ticket.identifier} is assigned to ${assignee!.name}`, 'assigned')
 }
