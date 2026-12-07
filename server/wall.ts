@@ -1,9 +1,10 @@
 import path from 'node:path'
-import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
+import type { Project, Session, SharedWallEntry, TeamWall, Ticket, WallEntry } from '../shared.ts'
 import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
 import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
+import { teamWalls } from './teamwall.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 
@@ -24,20 +25,25 @@ export function sharedEntries(projectId: number) {
   }
 }
 
-function line(entry: WallEntry): string {
+function line(entry: SharedWallEntry): string {
   const why = entry.why ? ` (Why: ${entry.why})` : ''
   if (entry.status === 'open') return `- ${entry.question}`
   return entry.kind === 'decision' ? `- ${entry.question} → ${entry.answer}${why}` : `- ${entry.answer}${why}`
 }
 
-function section(title: string, entries: WallEntry[]): string {
+function section(title: string, entries: SharedWallEntry[]): string {
   return entries.length ? `${title}\n${entries.map(line).join('\n')}\n` : ''
 }
 
-function body(settled: WallEntry[], open: WallEntry[]): string {
+// A teammate's open questions are theirs to answer, so only their settled entries reach the user's sessions.
+const teamSections = (walls: TeamWall[]) =>
+  walls.map((wall) => section(`From ${wall.author.name}'s wall (a teammate on this project; where it conflicts with a decision above, ask the user):`, wall.entries.filter((e) => e.status === 'active'))).join('')
+
+function body(settled: WallEntry[], open: WallEntry[], team: TeamWall[] = []): string {
   return [
     section('Decisions (settled, do not re-open them):', settled.filter((e) => e.kind === 'decision')),
     section('Reminders:', settled.filter((e) => e.kind === 'reminder')),
+    teamSections(team),
     section('Open questions (not decided yet; do not assume an answer, and say so if your work depends on one):', open),
   ].join('')
 }
@@ -48,20 +54,21 @@ To suggest a decision or reminder for the other sessions: node ${CLI} propose "<
 /** Builds the text a hook hands to a session: the whole wall at session start, only what changed after that. */
 export function wallContext(project: Project, sessionId: string | null, event: string): string {
   const { settled, open } = sharedEntries(project.id)
+  const team = teamWalls(project.id)
   const now = Date.now()
   const deliveredAt = sessionId ? store.wallDeliveredAt(sessionId) : null
   if (event === 'UserPromptSubmit' && deliveredAt !== null) {
     const changed = (entries: WallEntry[]) => entries.filter((entry) => entry.updatedAt > deliveredAt)
-    const text = body(changed(settled), changed(open))
+    const text = body(changed(settled), changed(open), team.filter((wall) => wall.updatedAt > deliveredAt))
     if (!text) return ''
     store.setWallDelivered(sessionId!, now)
     return `[The wall] Updated since you last saw it, for project "${project.name}". These replace anything earlier on the same point.\n${text}`
   }
   if (sessionId) store.setWallDelivered(sessionId, now)
-  if (!settled.length && !open.length) {
+  if (!settled.length && !open.length && !team.length) {
     return `[The wall] Project "${project.name}" has a shared wall of decisions and reminders for every session on it. It is empty so far.\n${HOW_TO}`
   }
-  return `[The wall] Decisions and reminders shared by every session on project "${project.name}". Follow them.\n${body(settled, open)}${HOW_TO}`
+  return `[The wall] Decisions and reminders shared by every session on project "${project.name}". Follow them.\n${body(settled, open, team)}${HOW_TO}`
 }
 
 /** Describes a project's live state in plain text for its project boss session. */
@@ -91,7 +98,7 @@ export function projectOverview(project: Project, sessions: Session[]): string {
   return [
     `Project "${project.name}" (${project.linearUrl ?? 'no Linear link'}): ${done} of ${tickets.length} tickets done.`,
     ...groups.filter((g) => g.tickets.length).map((g) => `\n${g.title}\n${g.tickets.map(describe).join('\n')}`),
-    `\nThe wall\n${body(settled, open) || 'Empty.\n'}`,
+    `\nThe wall\n${body(settled, open, teamWalls(project.id)) || 'Empty.\n'}`,
   ].join('\n')
 }
 

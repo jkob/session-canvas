@@ -21,7 +21,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return data
 }
 
-const emptyBoard: BoardState = { projects: [], tickets: [], edges: [], lanes: [], wall: [], bossHistory: [], cruises: [], runs: [], usage: null, plans: [], defaultRepo: '', linearConfigured: false, me: null }
+const emptyBoard: BoardState = { projects: [], tickets: [], edges: [], lanes: [], wall: [], bossHistory: [], cruises: [], runs: [], usage: null, plans: [], defaultRepo: '', linearConfigured: false, me: null, teamWalls: [] }
 
 /** Keeps the board, the session list and one watched transcript in sync with the server. */
 export function useLive(watchedSessionId: string | null) {

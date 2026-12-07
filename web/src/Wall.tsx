@@ -1,13 +1,26 @@
 import { type Node, type NodeProps } from '@xyflow/react'
-import { useState } from 'react'
-import type { Project, WallEntry } from '../../shared'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { Project, TeamWall, WallEntry } from '../../shared'
 import { WALL_SHARE_LIMIT } from '../../shared'
 import { api } from './api'
+import { Avatar } from './icons'
 
-export const WALL_WIDTH = 340
+const COLUMN = 312
+const GAP = 16
+const PADDING = 14
+/** Returns the width of a wall with this many columns. */
+export const wallWidth = (columns: number) => columns * COLUMN + (columns - 1) * GAP + 2 * PADDING
 
 export type WallNode = Node<
-  { project: Project; entries: WallEntry[]; onEdit: (entry: WallEntry | { kind: WallEntry['kind'] }) => void; onError: (err: Error) => void },
+  {
+    project: Project
+    entries: WallEntry[]
+    team: TeamWall[]
+    height: number
+    onColumns: (columns: number) => void
+    onEdit: (entry: WallEntry | { kind: WallEntry['kind'] }) => void
+    onError: (err: Error) => void
+  },
   'wall'
 >
 
@@ -28,8 +41,20 @@ function Entry({ entry, onEdit }: { entry: WallEntry; onEdit: () => void }) {
 }
 
 export function Wall({ data }: NodeProps<WallNode>) {
-  const { entries, onEdit, onError } = data
+  const { entries, team, onEdit, onError } = data
   const [showOld, setShowOld] = useState(false)
+  const [columns, setColumns] = useState(1)
+  const flow = useRef<HTMLDivElement>(null)
+
+  // The wall keeps its project's height and grows sideways: count the columns its entries reach, and widen it to fit them.
+  useLayoutEffect(() => {
+    const box = flow.current
+    if (!box) return
+    const right = Math.max(0, ...[...box.querySelectorAll<HTMLElement>('*')].map((el) => el.offsetLeft + el.offsetWidth))
+    const needed = Math.max(1, Math.round((right + GAP) / (COLUMN + GAP)))
+    if (needed !== columns) setColumns(needed)
+    data.onColumns(needed)
+  })
   const open = entries.filter((e) => e.status === 'open')
   const proposed = entries.filter((e) => e.status === 'proposed')
   const active = entries.filter((e) => e.status === 'active')
@@ -39,7 +64,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
   const fromSession = (entry: WallEntry) => (entry.source === 'you' ? null : <span className="wall-source">from {entry.source}</span>)
 
   return (
-    <div className="wall nodrag nopan" style={{ width: WALL_WIDTH }}>
+    <div className="wall nodrag nopan" style={{ width: wallWidth(columns), height: data.height }}>
       <header>
         <strong>The wall</strong>
         <span className="spacer" />
@@ -50,6 +75,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
           + Reminder
         </button>
       </header>
+      <div className="wall-flow" ref={flow} style={{ width: wallWidth(columns) - 2 * PADDING, columnWidth: COLUMN, columnGap: GAP }}>
 
       {!entries.length && (
         <p className="hint">
@@ -117,6 +143,30 @@ export function Wall({ data }: NodeProps<WallNode>) {
           Sessions only get the {WALL_SHARE_LIMIT} most recently changed entries. {active.length - WALL_SHARE_LIMIT} older ones are not shared.
         </p>
       )}
+      {team.map((wall) => (
+        <section key={wall.author.id} className="wall-team">
+          <h4>
+            <Avatar name={wall.author.name} url={wall.author.avatar} />
+            From {wall.author.name}
+          </h4>
+          {wall.entries
+            .filter((entry) => entry.status === 'active')
+            .map((entry, index) => (
+              <a key={index} className="wall-entry" href={wall.url} target="_blank" rel="noreferrer" title={`Open ${wall.author.name}'s wall in Linear`}>
+                {entry.kind === 'decision' ? (
+                  <>
+                    <strong>{entry.question}</strong>
+                    {entry.answer && <span className="wall-answer">{entry.answer}</span>}
+                  </>
+                ) : (
+                  <strong>{entry.answer}</strong>
+                )}
+                {entry.why && <span className="wall-why">Why: {entry.why}</span>}
+              </a>
+            ))}
+        </section>
+      ))}
+
       {replaced.length > 0 && (
         <section>
           <button className="ghost wall-old-toggle" onClick={() => setShowOld(!showOld)}>
@@ -131,6 +181,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
             ))}
         </section>
       )}
+      </div>
     </div>
   )
 }

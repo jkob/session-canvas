@@ -10,7 +10,7 @@ import { Search } from './Search'
 import { SessionList } from './SessionList'
 import { Sidebar } from './Sidebar'
 import { viewTickets } from './status'
-import { WALL_WIDTH } from './Wall'
+import { wallWidth } from './Wall'
 import { WallDialog } from './WallDialog'
 
 type Selection = { ticketId: number | null; paneId: string | null; bossProjectId?: number } | null
@@ -40,6 +40,7 @@ export function App() {
   const dragging = useRef(false)
   const flow = useRef<ReactFlowInstance | null>(null)
   const [hovered, setHovered] = useState<number | null>(null)
+  const [wallColumns, setWallColumns] = useState<Record<number, number>>({})
 
   const [watched, setWatched] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -148,6 +149,10 @@ export function App() {
 
   useEffect(() => {
     if (dragging.current) return
+    const areaHeight = (project: Project) => {
+      const plan = board.plans.find((p) => p.projectId === project.id)
+      return plan ? (views.some((v) => v.ticket.projectId === project.id) ? project.h : 0) + plan.h : project.h
+    }
     const projectNodes: Node[] = board.projects.map((project) => {
       const mine = views.filter((v) => v.ticket.projectId === project.id)
       const plan = board.plans.find((p) => p.projectId === project.id) ?? null
@@ -155,7 +160,7 @@ export function App() {
         id: `p-${project.id}`,
         type: 'project',
         position: { x: project.x, y: project.y },
-        style: plan ? { width: Math.max(project.w, plan.w), height: (mine.length ? project.h : 0) + plan.h } : { width: project.w, height: project.h },
+        style: { width: plan ? Math.max(project.w, plan.w) : project.w, height: areaHeight(project) },
         dragHandle: '.area-head',
         data: {
           project,
@@ -182,12 +187,15 @@ export function App() {
       id: `w-${project.id}`,
       type: 'wall',
       parentId: `p-${project.id}`,
-      position: { x: -(WALL_WIDTH + 32), y: 0 },
+      position: { x: -(wallWidth(wallColumns[project.id] ?? 1) + 32), y: 0 },
       draggable: false,
       selectable: false,
       data: {
         project,
         entries: board.wall.filter((entry) => entry.projectId === project.id),
+        team: board.teamWalls.filter((wall) => wall.projectId === project.id),
+        height: Math.max(areaHeight(project), 240),
+        onColumns: (columns: number) => setWallColumns((all) => (all[project.id] === columns ? all : { ...all, [project.id]: columns })),
         onEdit: (entry: WallEntry | { kind: WallEntry['kind'] }) => setWallEdit({ project, entry }),
         onError: alertError,
       },
@@ -259,7 +267,7 @@ export function App() {
       const old = new Map(current.map((n) => [n.id, n])) // A node rebuilt without its measured size is hidden until React Flow measures it again, which can be never.
       return [...projectNodes, ...wallNodes, ...laneNodes, ...draftNodes, ...ticketNodes].map((node) => ({ ...node, selected: Boolean(old.get(node.id)?.selected), measured: old.get(node.id)?.measured }))
     })
-  }, [board, views, sessions, selection?.ticketId])
+  }, [board, views, sessions, selection?.ticketId, wallColumns])
 
   const needsYou = sessions.filter((s) => s.status !== 'working').length
   const working = sessions.length - needsYou
