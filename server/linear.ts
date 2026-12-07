@@ -70,6 +70,33 @@ export async function myActiveProjects(): Promise<LinearProject[]> {
 /** The API key's owner in Linear, known after the first sync. */
 export const viewer: { me: Person | null } = { me: null }
 
+export interface LinearDocument {
+  id: string
+  title: string
+  content: string
+  url: string
+  updatedAt: string
+  creator: Person | null
+}
+
+/** Returns the documents attached to a Linear project. */
+export async function projectDocuments(projectId: string): Promise<LinearDocument[]> {
+  const data = await gql<{ project: { documents: { nodes: Array<Omit<LinearDocument, 'creator'> & { creator: LinearUser | null }> } } }>(
+    `query ($id: String!) { project(id: $id) { documents(first: 50) { nodes { id title content url updatedAt creator { id displayName avatarUrl } } } } }`,
+    { id: projectId },
+  )
+  return data.project.documents.nodes.map((doc) => ({ ...doc, creator: person(doc.creator) }))
+}
+
+/** Creates a document in a Linear project, or replaces the title and content of an existing one. */
+export async function saveDocument(doc: { id: string | null; projectId: string; title: string; content: string }): Promise<void> {
+  if (doc.id) {
+    await gql(`mutation ($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { success } }`, { id: doc.id, input: { title: doc.title, content: doc.content } })
+  } else {
+    await gql(`mutation ($input: DocumentCreateInput!) { documentCreate(input: $input) { success } }`, { input: { title: doc.title, content: doc.content, projectId: doc.projectId } })
+  }
+}
+
 interface ClaimedIssue {
   assignee: LinearUser | null
   state: { name: string; type: string }

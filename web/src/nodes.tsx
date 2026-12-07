@@ -2,7 +2,7 @@ import { Handle, NodeResizer, Position, type NodeProps, type Node } from '@xyflo
 import { createContext, useContext } from 'react'
 import type { Cruise, DraftTicket, Lane, MergeReadiness, Plan, Project, PullRequest } from '../../shared'
 import { openHeads, testIsStale } from '../../shared'
-import { MergeBadge, VerifyBadge } from './icons'
+import { Avatar, MergeBadge, VerifyBadge } from './icons'
 import type { TicketView } from './status'
 import { Wall } from './Wall'
 
@@ -103,12 +103,6 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
       </header>
     </div>
   )
-}
-
-/** A round profile picture, or the person's initials when Linear has none. */
-export function Avatar({ name, url }: { name: string; url: string | null }) {
-  const initials = name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
-  return url ? <img className="avatar" src={url} alt="" referrerPolicy="no-referrer" /> : <span className="avatar">{initials}</span>
 }
 
 export function TicketCard({ data }: NodeProps<TicketNode>) {
