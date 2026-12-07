@@ -214,6 +214,7 @@ export const store = {
     const local = all<{ id: number }>('select id from wall where sharedId = ? and projectId = ?', shared.id, projectId)[0]
     if (local) {
       run('update wall set kind = ?, question = ?, answer = ?, why = ?, status = ?, authorId = ?, authorName = ?, updatedAt = ?, arrivedAt = ? where id = ?', ...fields, local.id)
+      if (shared.status === 'removed') run('delete from wall where replacedBy = ?', local.id)
     } else {
       run(
         `insert into wall (projectId, kind, question, answer, why, status, authorId, authorName, updatedAt, arrivedAt, source, replacedBy, createdAt, sharedId)

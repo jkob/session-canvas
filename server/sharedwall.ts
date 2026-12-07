@@ -6,15 +6,16 @@ import { projectDocuments, saveDocument, viewer } from './linear.ts'
 const TITLE = 'Session Canvas wall'
 // Each person's own wall document from before the wall was shared; the user's becomes the shared one.
 const OLD_TITLE = 'Wall · '
-const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
-const REMOVED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
+// The data block is the document's last json fence, so a fence inside an entry's text cannot be mistaken for it.
+const DATA = /```json\s*\n([\s\S]*?)\n\s*```/g
+const LIMITS = { question: 600, answer: 600, why: 400, name: 80 }
 const docs = new Map<number, string>()
 const pending = new Map<number, ReturnType<typeof setTimeout>>()
 
 /** Returns the URL of each project's shared wall document, by project ID. */
 export const wallDocs = () => Object.fromEntries(docs)
 
-const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+export const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 /** Writes the shared wall as a Linear document people can read, with the entries also kept as data so every canvas can read them back exactly. */
 export function renderWall(entries: SharedWallEntry[]): string {
@@ -34,7 +35,7 @@ export function renderWall(entries: SharedWallEntry[]): string {
 /** Reads the entries back out of a shared wall document, or null when it holds none. */
 export function parseWall(content: string): SharedWallEntry[] | null {
   try {
-    const data = JSON.parse(content.match(DATA)?.[1] ?? '')
+    const data = JSON.parse([...content.matchAll(DATA)].at(-1)?.[1] ?? '')
     if (data?.version !== 2 || !Array.isArray(data.entries)) return null
     const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : null)
     return data.entries
@@ -43,11 +44,11 @@ export function parseWall(content: string): SharedWallEntry[] | null {
       .map((e: any) => ({
         id: e.id,
         kind: e.kind,
-        question: text(e.question, 600),
-        answer: text(e.answer, 600),
-        why: text(e.why, 400),
+        question: text(e.question, LIMITS.question),
+        answer: text(e.answer, LIMITS.answer),
+        why: text(e.why, LIMITS.why),
         status: e.status,
-        by: { id: e.by.id, name: e.by.name.slice(0, 80) },
+        by: { id: e.by.id, name: e.by.name.slice(0, LIMITS.name) },
         at: e.at,
       }))
   } catch {
@@ -58,11 +59,11 @@ export function parseWall(content: string): SharedWallEntry[] | null {
 const shared = (entry: WallEntry, me: { id: string; name: string }): SharedWallEntry => ({
   id: entry.sharedId!,
   kind: entry.kind,
-  question: entry.question,
-  answer: entry.answer,
-  why: entry.why,
+  question: entry.question?.slice(0, LIMITS.question) ?? null,
+  answer: entry.answer?.slice(0, LIMITS.answer) ?? null,
+  why: entry.why?.slice(0, LIMITS.why) ?? null,
   status: entry.status as SharedWallEntry['status'],
-  by: { id: entry.authorId ?? me.id, name: entry.authorName ?? me.name },
+  by: { id: entry.authorId ?? me.id, name: (entry.authorName ?? me.name).slice(0, LIMITS.name) },
   at: entry.updatedAt,
 })
 
@@ -89,9 +90,9 @@ export async function syncSharedWall(project: Project): Promise<boolean> {
     changed = true
   }
 
-  const now = Date.now()
+  // Removed entries stay in the document for good: dropping them would let a canvas that missed the removal bring the entry back.
   const merged = mine()
-    .filter((e) => e.sharedId && (e.status === 'active' || e.status === 'open' || (e.status === 'removed' && now - e.updatedAt < REMOVED_KEPT_MS)))
+    .filter((e) => e.sharedId && (e.status === 'active' || e.status === 'open' || e.status === 'removed'))
     .map((e) => shared(e, me))
   if (!doc || doc.title !== TITLE || JSON.stringify(sorted(remote)) !== JSON.stringify(sorted(merged))) {
     const url = await saveDocument({ id: doc?.id ?? null, projectId: project.linearProjectId, title: TITLE, content: renderWall(sorted(merged)) })
