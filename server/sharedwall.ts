@@ -1,0 +1,116 @@
+import { randomUUID } from 'node:crypto'
+import type { Project, SharedWallEntry, WallEntry } from '../shared.ts'
+import { store } from './db.ts'
+import { projectDocuments, saveDocument, viewer } from './linear.ts'
+
+const TITLE = 'Session Canvas wall'
+// Each person's own wall document from before the wall was shared; the user's becomes the shared one.
+const OLD_TITLE = 'Wall · '
+const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
+const REMOVED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
+const docs = new Map<number, string>()
+const pending = new Map<number, ReturnType<typeof setTimeout>>()
+
+/** Returns the URL of each project's shared wall document, by project ID. */
+export const wallDocs = () => Object.fromEntries(docs)
+
+const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+
+/** Writes the shared wall as a Linear document people can read, with the entries also kept as data so every canvas can read them back exactly. */
+export function renderWall(entries: SharedWallEntry[]): string {
+  const live = entries.filter((e) => e.status !== 'removed')
+  const by = (e: SharedWallEntry) => ` (${e.by.name}, ${day(e.at)})${e.why ? `\n  Why: ${e.why}` : ''}`
+  const list = (title: string, items: SharedWallEntry[], line: (e: SharedWallEntry) => string) =>
+    items.length ? `## ${title}\n\n${items.map((e) => `- ${line(e)}${by(e)}`).join('\n')}\n\n` : ''
+  return (
+    `The decisions, reminders and open questions everyone on this project shares through Session Canvas. Each canvas keeps this document in sync and gives it to its sessions, so change entries on the canvas, not here.\n\n` +
+    list('Decisions', live.filter((e) => e.kind === 'decision' && e.status === 'active'), (e) => `**${e.question}** ${e.answer ?? ''}`.trim()) +
+    list('Reminders', live.filter((e) => e.kind === 'reminder' && e.status === 'active'), (e) => e.answer ?? '') +
+    list('Open questions', live.filter((e) => e.status === 'open'), (e) => e.question ?? '') +
+    `+++ Data for Session Canvas\n\n\`\`\`json\n${JSON.stringify({ version: 2, entries })}\n\`\`\`\n\n+++\n`
+  )
+}
+
+/** Reads the entries back out of a shared wall document, or null when it holds none. */
+export function parseWall(content: string): SharedWallEntry[] | null {
+  try {
+    const data = JSON.parse(content.match(DATA)?.[1] ?? '')
+    if (data?.version !== 2 || !Array.isArray(data.entries)) return null
+    const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : null)
+    return data.entries
+      .filter((e: any) => typeof e?.id === 'string' && ['decision', 'reminder'].includes(e.kind) && ['active', 'open', 'removed'].includes(e.status))
+      .filter((e: any) => typeof e.by?.id === 'string' && typeof e.by?.name === 'string' && Number.isFinite(e.at))
+      .map((e: any) => ({
+        id: e.id,
+        kind: e.kind,
+        question: text(e.question, 600),
+        answer: text(e.answer, 600),
+        why: text(e.why, 400),
+        status: e.status,
+        by: { id: e.by.id, name: e.by.name.slice(0, 80) },
+        at: e.at,
+      }))
+  } catch {
+    return null
+  }
+}
+
+const shared = (entry: WallEntry, me: { id: string; name: string }): SharedWallEntry => ({
+  id: entry.sharedId!,
+  kind: entry.kind,
+  question: entry.question,
+  answer: entry.answer,
+  why: entry.why,
+  status: entry.status as SharedWallEntry['status'],
+  by: { id: entry.authorId ?? me.id, name: entry.authorName ?? me.name },
+  at: entry.updatedAt,
+})
+
+const sorted = (entries: SharedWallEntry[]) => [...entries].sort((a, b) => a.id.localeCompare(b.id))
+
+/** Merges a project's wall with its shared document in Linear, the newer version of each entry winning, and returns true when the local wall changed. */
+export async function syncSharedWall(project: Project): Promise<boolean> {
+  const me = viewer.me
+  if (!project.linearProjectId || !me) return false
+  let doc = (await projectDocuments(project.linearProjectId, TITLE)).find((d) => d.title === TITLE)
+  doc ??= (await projectDocuments(project.linearProjectId, OLD_TITLE)).find((d) => d.creator?.id === me.id)
+  const remote = (doc && parseWall(doc.content)) ?? []
+  const mine = () => store.wall().filter((entry) => entry.projectId === project.id)
+
+  for (const entry of mine()) {
+    if (!entry.sharedId && (entry.status === 'active' || entry.status === 'open')) store.shareWallEntry(entry.id, randomUUID())
+  }
+  const local = new Map(mine().flatMap((entry) => (entry.sharedId ? [[entry.sharedId, entry] as const] : [])))
+  let changed = false
+  for (const entry of remote) {
+    const here = local.get(entry.id)
+    if (here && entry.at <= here.updatedAt) continue
+    store.applySharedWallEntry(project.id, entry, entry.by.id === me.id)
+    changed = true
+  }
+
+  const now = Date.now()
+  const merged = mine()
+    .filter((e) => e.sharedId && (e.status === 'active' || e.status === 'open' || (e.status === 'removed' && now - e.updatedAt < REMOVED_KEPT_MS)))
+    .map((e) => shared(e, me))
+  if (!doc || doc.title !== TITLE || JSON.stringify(sorted(remote)) !== JSON.stringify(sorted(merged))) {
+    const url = await saveDocument({ id: doc?.id ?? null, projectId: project.linearProjectId, title: TITLE, content: renderWall(sorted(merged)) })
+    docs.set(project.id, url)
+  } else {
+    docs.set(project.id, doc.url)
+  }
+  return changed
+}
+
+/** Shares a change to a project's wall a few seconds after it is made, instead of at the next Linear sync. */
+export function shareSoon(projectId: number, onChanged: () => void) {
+  clearTimeout(pending.get(projectId))
+  pending.set(
+    projectId,
+    setTimeout(() => {
+      pending.delete(projectId)
+      const project = store.project(projectId)
+      if (project) syncSharedWall(project).then((changed) => changed && onChanged(), (err) => console.error('Sharing the wall failed:', err.message))
+    }, 5000),
+  )
+}

@@ -90,13 +90,20 @@ export async function projectDocuments(projectId: string, titleStart: string): P
   return data.project.documents.nodes.map((doc) => ({ ...doc, creator: person(doc.creator) }))
 }
 
-/** Creates a document in a Linear project, or replaces the title and content of an existing one. */
-export async function saveDocument(doc: { id: string | null; projectId: string; title: string; content: string }): Promise<void> {
+/** Creates a document in a Linear project, or replaces the title and content of an existing one, and returns its URL. */
+export async function saveDocument(doc: { id: string | null; projectId: string; title: string; content: string }): Promise<string> {
   if (doc.id) {
-    await gql(`mutation ($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { success } }`, { id: doc.id, input: { title: doc.title, content: doc.content } })
-  } else {
-    await gql(`mutation ($input: DocumentCreateInput!) { documentCreate(input: $input) { success } }`, { input: { title: doc.title, content: doc.content, projectId: doc.projectId } })
+    const data = await gql<{ documentUpdate: { document: { url: string } } }>(
+      `mutation ($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { document { url } } }`,
+      { id: doc.id, input: { title: doc.title, content: doc.content } },
+    )
+    return data.documentUpdate.document.url
   }
+  const data = await gql<{ documentCreate: { document: { url: string } } }>(
+    `mutation ($input: DocumentCreateInput!) { documentCreate(input: $input) { document { url } } }`,
+    { input: { title: doc.title, content: doc.content, projectId: doc.projectId } },
+  )
+  return data.documentCreate.document.url
 }
 
 interface ClaimedIssue {

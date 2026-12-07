@@ -1,10 +1,9 @@
 import path from 'node:path'
-import type { Project, Session, SharedWallEntry, TeamWall, Ticket, WallEntry } from '../shared.ts'
+import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
 import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
 import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
-import { teamWalls } from './teamwall.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
 
@@ -25,30 +24,28 @@ export function sharedEntries(projectId: number) {
   }
 }
 
-function line(entry: SharedWallEntry): string {
-  const why = entry.why ? ` (Why: ${entry.why})` : ''
+function line(entry: WallEntry): string {
+  const who = entry.authorName ? `, ${entry.authorName} on ${new Date(entry.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''
+  const why = entry.why || who ? ` (${[entry.why && `Why: ${entry.why}`, who.slice(2)].filter(Boolean).join('; ')})` : ''
   if (entry.status === 'open') return `- ${entry.question}`
   return entry.kind === 'decision' ? `- ${entry.question} → ${entry.answer}${why}` : `- ${entry.answer}${why}`
 }
 
-function section(title: string, entries: SharedWallEntry[]): string {
+function section(title: string, entries: WallEntry[]): string {
   return entries.length ? `${title}\n${entries.map(line).join('\n')}\n` : ''
 }
 
-// A teammate's open questions are theirs to answer, so only their settled entries reach the user's sessions.
-const teamSections = (walls: TeamWall[]) =>
-  walls
-    .map((wall) => section(`From ${wall.author.name}'s wall (a teammate on this project; where it conflicts with a decision above, ask the user):`, wall.entries.filter((e) => e.status === 'active').slice(0, WALL_SHARE_LIMIT)))
-    .join('')
-
-function body(settled: WallEntry[], open: WallEntry[], team: TeamWall[] = []): string {
+function body(settled: WallEntry[], open: WallEntry[]): string {
   return [
     section('Decisions (settled, do not re-open them):', settled.filter((e) => e.kind === 'decision')),
     section('Reminders:', settled.filter((e) => e.kind === 'reminder')),
-    teamSections(team),
     section('Open questions (not decided yet; do not assume an answer, and say so if your work depends on one):', open),
   ].join('')
 }
+
+// The wall is shared by everyone on the project, so two people can decide the same point differently.
+const CONFLICTS = `Everyone on the project shares this wall, and each entry says who wrote it and when. If two entries conflict, or one conflicts with what you are asked to do, do not pick one: stop and ask the user, laying out each side with who decided it, when and why, and what each would mean for the work in front of you.
+`
 
 const HOW_TO = `If you hit a project-level question the wall does not answer, post it instead of guessing silently: node ${CLI} ask "<question>". Then continue on your best assumption and say which one you made.
 To suggest a decision or reminder for the other sessions: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions before they are shared.`
@@ -56,21 +53,20 @@ To suggest a decision or reminder for the other sessions: node ${CLI} propose "<
 /** Builds the text a hook hands to a session: the whole wall at session start, only what changed after that. */
 export function wallContext(project: Project, sessionId: string | null, event: string): string {
   const { settled, open } = sharedEntries(project.id)
-  const team = teamWalls(project.id)
   const now = Date.now()
   const deliveredAt = sessionId ? store.wallDeliveredAt(sessionId) : null
   if (event === 'UserPromptSubmit' && deliveredAt !== null) {
-    const changed = (entries: WallEntry[]) => entries.filter((entry) => entry.updatedAt > deliveredAt)
-    const text = body(changed(settled), changed(open), team.filter((wall) => wall.updatedAt > deliveredAt))
+    const changed = (entries: WallEntry[]) => entries.filter((entry) => entry.arrivedAt > deliveredAt)
+    const text = body(changed(settled), changed(open))
     if (!text) return ''
     store.setWallDelivered(sessionId!, now)
     return `[The wall] Updated since you last saw it, for project "${project.name}". These replace anything earlier on the same point.\n${text}`
   }
   if (sessionId) store.setWallDelivered(sessionId, now)
-  if (!settled.length && !open.length && !team.length) {
+  if (!settled.length && !open.length) {
     return `[The wall] Project "${project.name}" has a shared wall of decisions and reminders for every session on it. It is empty so far.\n${HOW_TO}`
   }
-  return `[The wall] Decisions and reminders shared by every session on project "${project.name}". Follow them.\n${body(settled, open, team)}${HOW_TO}`
+  return `[The wall] Decisions and reminders shared by every session on project "${project.name}". Follow them.\n${body(settled, open)}${CONFLICTS}${HOW_TO}`
 }
 
 /** Describes a project's live state in plain text for its project boss session. */
@@ -100,7 +96,7 @@ export function projectOverview(project: Project, sessions: Session[]): string {
   return [
     `Project "${project.name}" (${project.linearUrl ?? 'no Linear link'}): ${done} of ${tickets.length} tickets done.`,
     ...groups.filter((g) => g.tickets.length).map((g) => `\n${g.title}\n${g.tickets.map(describe).join('\n')}`),
-    `\nThe wall\n${body(settled, open, teamWalls(project.id)) || 'Empty.\n'}`,
+    `\nThe wall\n${body(settled, open) || 'Empty.\n'}${CONFLICTS}`,
   ].join('\n')
 }
 

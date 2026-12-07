@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Cruise, Edge, Lane, Person, Project, Run, Ticket, WallEntry } from '../shared.ts'
+import type { Cruise, Edge, Lane, Person, Project, Run, SharedWallEntry, Ticket, WallEntry } from '../shared.ts'
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
@@ -111,6 +111,11 @@ if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCru
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 if (!(db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).some((c) => c.name === 'onlyMine')) db.exec('alter table projects add column onlyMine integer not null default 0')
+const wallColumns = (db.prepare('pragma table_info(wall)').all() as Array<{ name: string }>).map((c) => c.name)
+if (!wallColumns.includes('sharedId')) {
+  db.exec('alter table wall add column sharedId text; alter table wall add column authorId text; alter table wall add column authorName text')
+  db.exec('alter table wall add column arrivedAt integer not null default 0; update wall set arrivedAt = updatedAt')
+}
 if (!ticketColumns.includes('assigneeId')) db.exec('alter table tickets add column assigneeId text')
 if (!ticketColumns.includes('assigneeAvatar')) db.exec('alter table tickets add column assigneeAvatar text')
 
@@ -174,20 +179,49 @@ export const store = {
 
   wall: () => all<WallEntry>('select * from wall order by updatedAt desc'),
   wallEntry: (id: number): WallEntry | undefined => all<WallEntry>('select * from wall where id = ?', id)[0],
-  addWallEntry(entry: Omit<WallEntry, 'id' | 'createdAt' | 'updatedAt'>, at = Date.now()): WallEntry {
+  addWallEntry(
+    entry: Omit<WallEntry, 'id' | 'createdAt' | 'updatedAt' | 'arrivedAt' | 'sharedId' | 'authorId' | 'authorName'> & Partial<Pick<WallEntry, 'sharedId' | 'authorId' | 'authorName'>>,
+    at = Date.now(),
+  ): WallEntry {
     const { lastInsertRowid } = run(
-      'insert into wall (projectId, kind, question, answer, why, status, source, replacedBy, createdAt, updatedAt) values (?,?,?,?,?,?,?,?,?,?)',
-      entry.projectId, entry.kind, entry.question, entry.answer, entry.why, entry.status, entry.source, entry.replacedBy, at, at,
+      `insert into wall (projectId, kind, question, answer, why, status, source, replacedBy, createdAt, updatedAt, arrivedAt, sharedId, authorId, authorName)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      entry.projectId, entry.kind, entry.question, entry.answer, entry.why, entry.status, entry.source, entry.replacedBy, at, at, Date.now(),
+      entry.sharedId ?? null, entry.authorId ?? null, entry.authorName ?? null,
     )
     return store.wallEntry(Number(lastInsertRowid))!
   },
-  updateWallEntry(id: number, patch: Pick<WallEntry, 'question' | 'answer' | 'why' | 'status' | 'kind'>) {
+  updateWallEntry(id: number, patch: Pick<WallEntry, 'question' | 'answer' | 'why' | 'status' | 'kind'> & Partial<Pick<WallEntry, 'authorId' | 'authorName'>>) {
+    const now = Date.now()
     run(
-      'update wall set question = ?, answer = ?, why = ?, status = ?, kind = ?, updatedAt = ? where id = ?',
-      patch.question, patch.answer, patch.why, patch.status, patch.kind, Date.now(), id,
+      'update wall set question = ?, answer = ?, why = ?, status = ?, kind = ?, updatedAt = ?, arrivedAt = ?, authorId = coalesce(?, authorId), authorName = coalesce(?, authorName) where id = ?',
+      patch.question, patch.answer, patch.why, patch.status, patch.kind, now, now, patch.authorId ?? null, patch.authorName ?? null, id,
     )
   },
-  deleteWallEntry: (id: number) => run('delete from wall where id = ? or replacedBy = ?', id, id),
+  /** Deletes an entry; a shared one is kept as removed, so the removal reaches the other canvases. */
+  deleteWallEntry(id: number) {
+    const entry = store.wallEntry(id)
+    run('delete from wall where replacedBy = ?', id)
+    if (!entry?.sharedId) return void run('delete from wall where id = ?', id)
+    const now = Date.now()
+    run("update wall set status = 'removed', updatedAt = ?, arrivedAt = ? where id = ?", now, now, id)
+  },
+  /** Gives a local entry its ID in the shared wall document. */
+  shareWallEntry: (id: number, sharedId: string) => run('update wall set sharedId = ? where id = ?', sharedId, id),
+  /** Takes another canvas's newer version of a shared entry, keeping the time it was written and noting when it arrived here. */
+  applySharedWallEntry(projectId: number, shared: SharedWallEntry, byMe: boolean) {
+    const fields = [shared.kind, shared.question, shared.answer, shared.why, shared.status, shared.by.id, shared.by.name, shared.at, Date.now()] as const
+    const local = all<{ id: number }>('select id from wall where sharedId = ? and projectId = ?', shared.id, projectId)[0]
+    if (local) {
+      run('update wall set kind = ?, question = ?, answer = ?, why = ?, status = ?, authorId = ?, authorName = ?, updatedAt = ?, arrivedAt = ? where id = ?', ...fields, local.id)
+    } else {
+      run(
+        `insert into wall (projectId, kind, question, answer, why, status, authorId, authorName, updatedAt, arrivedAt, source, replacedBy, createdAt, sharedId)
+         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        projectId, ...fields, byMe ? 'you' : shared.by.name, null, shared.at, shared.id,
+      )
+    }
+  },
   wallDeliveredAt: (sessionId: string) => all<{ at: number }>('select at from wall_delivery where sessionId = ?', sessionId)[0]?.at ?? null,
   setWallDelivered(sessionId: string, at: number) {
     run('insert into wall_delivery (sessionId, at) values (?,?) on conflict (sessionId) do update set at = excluded.at', sessionId, at)

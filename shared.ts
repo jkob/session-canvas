@@ -119,11 +119,20 @@ export interface WallEntry {
   question: string | null
   answer: string | null
   why: string | null
-  status: 'active' | 'open' | 'proposed' | 'superseded'
+  /** 'removed' keeps a deleted shared entry, so the removal reaches the other canvases. */
+  status: 'active' | 'open' | 'proposed' | 'superseded' | 'removed'
   source: string
   replacedBy: number | null
   createdAt: number
+  /** When this version was written, on whichever canvas wrote it; the newer version wins when canvases merge. */
   updatedAt: number
+  /** When this canvas got this version, which decides what sessions have not seen yet. */
+  arrivedAt: number
+  /** The entry's ID in the project's shared wall document, once it is shared. */
+  sharedId: string | null
+  /** Who last decided or wrote the entry. */
+  authorId: string | null
+  authorName: string | null
 }
 
 export interface Cruise {
@@ -211,20 +220,21 @@ export interface BoardState {
   defaultRepo: string
   linearConfigured: boolean
   me: Person | null
-  teamWalls: TeamWall[]
+  /** The project's shared wall document in Linear, by project ID. */
+  wallDocs: Record<number, string>
   reviewRequests: ReviewRequest[]
 }
 
-/** A wall entry as it is shared with teammates, without the fields that only matter on one machine. */
-export type SharedWallEntry = Pick<WallEntry, 'kind' | 'question' | 'answer' | 'why' | 'status'>
-
-/** A teammate's wall for a project, read from the Linear document their canvas keeps. */
-export interface TeamWall {
-  projectId: number
-  author: Person
-  url: string
-  updatedAt: number
-  entries: SharedWallEntry[]
+/** A wall entry as the project's shared wall document keeps it. */
+export interface SharedWallEntry {
+  id: string
+  kind: WallEntry['kind']
+  question: string | null
+  answer: string | null
+  why: string | null
+  status: 'active' | 'open' | 'removed'
+  by: { id: string; name: string }
+  at: number
 }
 
 /** A Linear user: the key's owner, or a ticket's assignee. */
