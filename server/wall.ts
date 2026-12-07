@@ -28,7 +28,7 @@ export function sharedEntries(projectId: number) {
 function line(entry: WallEntry): string {
   const who = entry.authorName ? `, ${entry.authorName} on ${day(entry.updatedAt)}` : ''
   const why = entry.why || who ? ` (${[entry.why && `Why: ${entry.why}`, who.slice(2)].filter(Boolean).join('; ')})` : ''
-  if (entry.status === 'open') return `- ${entry.question}`
+  if (entry.status === 'open' || (entry.kind === 'decision' && !entry.answer)) return `- ${entry.question}`
   return entry.kind === 'decision' ? `- ${entry.question} → ${entry.answer}${why}` : `- ${entry.answer}${why}`
 }
 
