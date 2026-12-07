@@ -18,7 +18,7 @@ import { syncTeamWall, teamWalls } from './teamwall.ts'
 import { readFrom } from './transcript.ts'
 import { sendReviews } from './reviews.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
-import { currentUsage, isUsageProbe, refreshUsage } from './usage.ts'
+import { closeLeftoverChecks, currentUsage, isUsageProbe, refreshUsage } from './usage.ts'
 import { bossPrompt, projectOverview, ticketForFolder, wallContext } from './wall.ts'
 
 const HISTORY_LIMIT = 400
@@ -649,6 +649,8 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (session.status === 'done') {
         store.markSeen(session.terminalId, session.stateSeq)
         await pollSessions()
+// A restart in the middle of a usage check leaves its session open; close those even when usage checks are off.
+closeLeftoverChecks().catch(() => {})
       }
       return { ok: true }
     }
