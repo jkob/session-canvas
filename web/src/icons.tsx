@@ -64,3 +64,9 @@ export function VerifyBadge({ stage, note }: { stage: string; note?: string | nu
     </span>
   )
 }
+
+/** A round profile picture, or the person's initials when Linear has none. */
+export function Avatar({ name, url }: { name: string; url: string | null }) {
+  const initials = name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+  return url ? <img className="avatar" src={url} alt="" referrerPolicy="no-referrer" /> : <span className="avatar">{initials}</span>
+}

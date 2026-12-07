@@ -14,6 +14,7 @@ import { herdr, HerdrError } from './herdr.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
+import { syncTeamWall, teamWalls } from './teamwall.ts'
 import { readFrom } from './transcript.ts'
 import { sendReviews } from './reviews.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
@@ -66,6 +67,7 @@ const board = (): BoardState => ({
   defaultRepo: config.defaultRepo,
   linearConfigured: Boolean(config.linearApiKey),
   me: viewer.me,
+  teamWalls: teamWalls(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -141,6 +143,7 @@ async function syncOnce() {
     } catch (err) {
       console.error(`Linear sync failed for "${linear.name}":`, (err as Error).message)
     }
+    await syncTeamWall(store.project(area.id)).catch((err) => console.error(`Sharing the wall failed for "${linear.name}":`, (err as Error).message))
   }
   broadcastBoard()
   refreshPullRequests()

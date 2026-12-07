@@ -202,6 +202,19 @@ export interface BoardState {
   defaultRepo: string
   linearConfigured: boolean
   me: Person | null
+  teamWalls: TeamWall[]
+}
+
+/** A wall entry as it is shared with teammates, without the fields that only matter on one machine. */
+export type SharedWallEntry = Pick<WallEntry, 'kind' | 'question' | 'answer' | 'why' | 'status'>
+
+/** A teammate's wall for a project, read from the Linear document their canvas keeps. */
+export interface TeamWall {
+  projectId: number
+  author: Person
+  url: string
+  updatedAt: number
+  entries: SharedWallEntry[]
 }
 
 /** A Linear user: the key's owner, or a ticket's assignee. */
