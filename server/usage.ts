@@ -7,8 +7,18 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 let usage: Usage | null = null
 let probeWorkspace: string | null = null
 
+const LABEL = 'Usage check'
+
 export const currentUsage = () => usage
 export const isUsageProbe = (workspaceId: string) => workspaceId === probeWorkspace
+
+/** Closes usage-check workspaces left open, as happens when the server restarts in the middle of a check. */
+export async function closeLeftoverChecks(): Promise<void> {
+  const listed = await herdr('workspace.list', {})
+  const workspaces: Array<{ workspace_id: string; label: string }> = listed.workspaces ?? listed
+  const leftovers = workspaces.filter((w) => w.label === LABEL && w.workspace_id !== probeWorkspace)
+  await Promise.all(leftovers.map((w) => herdr('workspace.close', { workspace_id: w.workspace_id }).catch(() => {})))
+}
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
@@ -51,8 +61,9 @@ async function screen(pane: string, until: RegExp, timeoutMs: number): Promise<s
 /** Opens a short-lived Claude session, runs /usage in it and keeps what it shows. */
 export async function refreshUsage(): Promise<boolean> {
   if (probeWorkspace) return false
+  await closeLeftoverChecks().catch(() => {})
   const cwd = worktreesDir()
-  const created = await herdr('workspace.create', { cwd, label: 'Usage check', focus: false })
+  const created = await herdr('workspace.create', { cwd, label: LABEL, focus: false })
   probeWorkspace = created.root_pane.workspace_id
   try {
     const pane = created.root_pane.pane_id
