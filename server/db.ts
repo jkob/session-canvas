@@ -199,12 +199,15 @@ export const store = {
     )
   },
   /** Deletes an entry; a shared one is kept as removed, so the removal reaches the other canvases. */
-  deleteWallEntry(id: number) {
+  deleteWallEntry(id: number, by: Pick<WallEntry, 'authorId' | 'authorName'>) {
     const entry = store.wallEntry(id)
     run('delete from wall where replacedBy = ?', id)
     if (!entry?.sharedId) return void run('delete from wall where id = ?', id)
     const now = Date.now()
-    run("update wall set status = 'removed', updatedAt = ?, arrivedAt = ? where id = ?", now, now, id)
+    run(
+      "update wall set status = 'removed', updatedAt = ?, arrivedAt = ?, authorId = coalesce(?, authorId), authorName = coalesce(?, authorName) where id = ?",
+      now, now, by.authorId, by.authorName, id,
+    )
   },
   /** Gives a local entry its ID in the shared wall document. */
   shareWallEntry: (id: number, sharedId: string) => run('update wall set sharedId = ? where id = ?', sharedId, id),
@@ -219,7 +222,7 @@ export const store = {
       run(
         `insert into wall (projectId, kind, question, answer, why, status, authorId, authorName, updatedAt, arrivedAt, source, replacedBy, createdAt, sharedId)
          values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        projectId, ...fields, byMe ? 'you' : shared.by.name, null, shared.at, shared.id,
+        projectId, ...fields.slice(0, -1), shared.status === 'removed' ? 0 : Date.now(), byMe ? 'you' : shared.by.name, null, shared.at, shared.id,
       )
     }
   },
