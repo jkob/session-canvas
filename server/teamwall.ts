@@ -1,18 +1,22 @@
 import type { Project, SharedWallEntry, TeamWall, WallEntry } from '../shared.ts'
+import { WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
 import { projectDocuments, saveDocument, viewer } from './linear.ts'
 
 const TITLE = 'Wall · '
 const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
 const walls = new Map<number, TeamWall[]>()
+// When this canvas first saw each teammate document's current version: sessions get changes by when they arrived here, not when Linear stamped them.
+const arrived = new Map<string, { stamp: string; at: number }>()
 
 /** Returns every teammate's wall known for a project, or for all projects. */
 export const teamWalls = (projectId?: number) => (projectId === undefined ? [...walls.values()].flat() : (walls.get(projectId) ?? []))
 
+// The same entries the user's own sessions get: live entries up to the limit, and open questions.
 const shareable = (entries: WallEntry[]): SharedWallEntry[] =>
-  entries
-    .filter((entry) => entry.status === 'active' || entry.status === 'open')
-    .map(({ kind, question, answer, why, status }) => ({ kind, question, answer, why, status }))
+  [...entries.filter((entry) => entry.status === 'active').slice(0, WALL_SHARE_LIMIT), ...entries.filter((entry) => entry.status === 'open')].map(
+    ({ kind, question, answer, why, status }) => ({ kind, question, answer, why, status }),
+  )
 
 /** Writes a wall as a Linear document people can read, with the entries also kept as data so other canvases can read them back exactly. */
 export function renderWall(author: string, entries: SharedWallEntry[]): string {
@@ -36,6 +40,7 @@ export function parseWall(content: string): SharedWallEntry[] | null {
     if (!Array.isArray(data?.entries)) return null
     return data.entries
       .filter((e: any) => (e?.kind === 'decision' || e?.kind === 'reminder') && (e?.status === 'active' || e?.status === 'open'))
+      .slice(0, WALL_SHARE_LIMIT * 2)
       .map((e: any) => ({ kind: e.kind, question: e.question ?? null, answer: e.answer ?? null, why: e.why ?? null, status: e.status }))
   } catch {
     return null
@@ -46,7 +51,7 @@ export function parseWall(content: string): SharedWallEntry[] | null {
 export async function syncTeamWall(project: Project): Promise<boolean> {
   const me = viewer.me
   if (!project.linearProjectId || !me) return false
-  const docs = (await projectDocuments(project.linearProjectId)).filter((doc) => doc.title.startsWith(TITLE))
+  const docs = await projectDocuments(project.linearProjectId, TITLE)
   const mine = docs.find((doc) => doc.creator?.id === me.id)
   const entries = shareable(store.wall().filter((entry) => entry.projectId === project.id))
   const published = mine ? parseWall(mine.content) : null
@@ -55,7 +60,10 @@ export async function syncTeamWall(project: Project): Promise<boolean> {
   }
   const theirs = docs
     .filter((doc) => doc.creator && doc.creator.id !== me.id)
-    .map((doc) => ({ projectId: project.id, author: doc.creator!, url: doc.url, updatedAt: Date.parse(doc.updatedAt), entries: parseWall(doc.content) ?? [] }))
+    .map((doc) => {
+      if (arrived.get(doc.id)?.stamp !== doc.updatedAt) arrived.set(doc.id, { stamp: doc.updatedAt, at: Date.now() })
+      return { projectId: project.id, author: doc.creator!, url: doc.url, updatedAt: arrived.get(doc.id)!.at, entries: parseWall(doc.content) ?? [] }
+    })
     .filter((wall) => wall.entries.length)
   const changed = JSON.stringify(theirs) !== JSON.stringify(walls.get(project.id) ?? [])
   walls.set(project.id, theirs)
