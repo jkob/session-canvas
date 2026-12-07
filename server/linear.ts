@@ -70,16 +70,32 @@ export async function myActiveProjects(): Promise<LinearProject[]> {
 /** The API key's owner in Linear, known after the first sync. */
 export const viewer: { me: Person | null } = { me: null }
 
-/** Assigns an issue to the key's owner before work starts on it, unless someone else has it; reads the assignee fresh so two people cannot both take it. */
-export async function claimIssue(issueId: string, takeOver: boolean): Promise<{ assignee: Person | null; taken: boolean }> {
+interface ClaimedIssue {
+  assignee: LinearUser | null
+  state: { name: string; type: string }
+  team: { states: { nodes: Array<{ id: string; name: string; type: string; position: number }> } }
+}
+
+/** Assigns an issue to the key's owner and moves it to the team's first started state before work starts on it, unless someone else has it; reads the issue fresh so two people cannot both take it. */
+export async function claimIssue(issueId: string, takeOver: boolean): Promise<{ assignee: Person | null; state: { name: string; type: string }; taken: boolean }> {
   if (!viewer.me) await myActiveProjects()
   const me = viewer.me!
-  const { issue } = await gql<{ issue: { assignee: LinearUser | null } }>(`query ($id: String!) { issue(id: $id) { assignee { id displayName avatarUrl } } }`, { id: issueId })
+  const { issue } = await gql<{ issue: ClaimedIssue }>(
+    `query ($id: String!) { issue(id: $id) {
+      assignee { id displayName avatarUrl }
+      state { name type }
+      team { states(filter: { type: { eq: "started" } }) { nodes { id name type position } } }
+    } }`,
+    { id: issueId },
+  )
   const current = person(issue.assignee)
-  if (current?.id === me.id) return { assignee: current, taken: false }
-  if (current && !takeOver) return { assignee: current, taken: true }
-  await gql(`mutation ($id: String!, $me: String!) { issueUpdate(id: $id, input: { assigneeId: $me }) { success } }`, { id: issueId, me: me.id })
-  return { assignee: me, taken: false }
+  if (current && current.id !== me.id && !takeOver) return { assignee: current, state: issue.state, taken: true }
+  const started = ['triage', 'backlog', 'unstarted'].includes(issue.state.type) ? issue.team.states.nodes.sort((a, b) => a.position - b.position)[0] : undefined
+  const input = { ...(current?.id !== me.id && { assigneeId: me.id }), ...(started && { stateId: started.id }) }
+  if (Object.keys(input).length) {
+    await gql(`mutation ($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }`, { id: issueId, input })
+  }
+  return { assignee: me, state: started ?? issue.state, taken: false }
 }
 
 interface LinearMilestone {
