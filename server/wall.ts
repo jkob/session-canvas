@@ -58,7 +58,8 @@ export function wallContext(project: Project, sessionId: string | null, event: s
   const deliveredAt = sessionId ? store.wallDeliveredAt(sessionId) : null
   if (event === 'UserPromptSubmit' && deliveredAt !== null) {
     const changed = (entries: WallEntry[]) => entries.filter((entry) => entry.arrivedAt > deliveredAt)
-    const text = body(changed(settled), changed(open))
+    const withdrawn = store.wall().filter((e) => e.projectId === project.id && e.status === 'removed' && e.arrivedAt > deliveredAt)
+    const text = body(changed(settled), changed(open)) + section('Withdrawn (no longer applies; stop following it):', withdrawn)
     if (!text) return ''
     store.setWallDelivered(sessionId!, now)
     return `[The wall] Updated since you last saw it, for project "${project.name}". These replace anything earlier on the same point.\n${text}`

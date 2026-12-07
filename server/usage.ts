@@ -61,13 +61,13 @@ async function screen(pane: string, until: RegExp, timeoutMs: number): Promise<s
 /** Opens a short-lived Claude session, runs /usage in it and keeps what it shows. */
 export async function refreshUsage(): Promise<boolean> {
   if (probeWorkspace) return false
-  // Claims the check before the cleanup's round trip, so a second check cannot start meanwhile.
+  // Claims the check before the cleanup's round trip, so a second check cannot start meanwhile; the finally always releases it.
   probeWorkspace = 'starting'
-  await closeLeftoverChecks().catch(() => {})
-  const cwd = worktreesDir()
-  const created = await herdr('workspace.create', { cwd, label: LABEL, focus: false })
-  probeWorkspace = created.root_pane.workspace_id
   try {
+    await closeLeftoverChecks().catch(() => {})
+    const cwd = worktreesDir()
+    const created = await herdr('workspace.create', { cwd, label: LABEL, focus: false })
+    probeWorkspace = created.root_pane.workspace_id
     const pane = created.root_pane.pane_id
     await herdr('pane.send_input', { pane_id: pane, text: claudeCommandLine({ env: [], command: config.claudeCmd, args: [] }, config.dataDir), keys: ['enter'] })
     const started = await screen(pane, new RegExp(`${promptReady.source}|trust this folder`, 'm'), 40000)
@@ -85,7 +85,7 @@ export async function refreshUsage(): Promise<boolean> {
     usage = { meters, at: Date.now() }
     return true
   } finally {
-    await herdr('workspace.close', { workspace_id: probeWorkspace }).catch(() => {})
+    if (probeWorkspace !== 'starting') await herdr('workspace.close', { workspace_id: probeWorkspace }).catch(() => {})
     probeWorkspace = null
   }
 }

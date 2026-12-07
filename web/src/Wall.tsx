@@ -83,7 +83,7 @@ export function Wall({ data }: NodeProps<WallNode>) {
       </header>
       <div className="wall-flow" ref={flow} style={{ width: wallWidth(columns) - 2 * PADDING, columnWidth: COLUMN, columnGap: GAP }}>
 
-      {!entries.length && (
+      {!entries.some((e) => e.status !== 'removed') && (
         <p className="hint">
           Decisions and reminders for this project. Every session on its tickets gets them, and sessions can post questions here.
         </p>
