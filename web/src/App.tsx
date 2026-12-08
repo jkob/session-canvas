@@ -193,6 +193,7 @@ export function App() {
         dragHandle: '.area-head',
         data: {
           project,
+          views: mine,
           needsYou: mine.filter((v) => v.tone === 'needs-you').length,
           working: mine.filter((v) => v.tone === 'working').length,
           questions: board.wall.filter((e) => e.projectId === project.id && (e.status === 'open' || e.status === 'proposed')).length,

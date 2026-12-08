@@ -1,5 +1,6 @@
 import type { Lane, WallEntry } from '../../shared'
 import type { TicketView } from './status'
+import { isDone, ProgressBar, progressCounts } from './Progress'
 
 interface Props {
   views: TicketView[]
@@ -8,13 +9,10 @@ interface Props {
   onOpenTicket: (ticketId: number) => void
 }
 
-const isDone = (view: TicketView) => view.ticket.stateType === 'completed' || view.ticket.stateType === 'canceled'
 const readyToMerge = (view: TicketView) => view.ticket.prs.some((pr) => pr.merge?.state === 'ready')
 
 function Progress({ label, note, views }: { label: string; note?: string; views: TicketView[] }) {
-  const done = views.filter(isDone).length
-  const started = views.filter((v) => !isDone(v) && v.ticket.stateType === 'started').length
-  const total = views.length || 1
+  const { done } = progressCounts(views)
   return (
     <div className="progress">
       <div className="progress-head">
@@ -24,10 +22,7 @@ function Progress({ label, note, views }: { label: string; note?: string; views:
           {done}/{views.length}
         </span>
       </div>
-      <div className="progress-bar" role="img" aria-label={`${done} of ${views.length} done, ${started} in progress`}>
-        <i className="is-done" style={{ width: `${(done / total) * 100}%` }} />
-        <i className="is-started" style={{ width: `${(started / total) * 100}%` }} />
-      </div>
+      <ProgressBar views={views} />
     </div>
   )
 }
