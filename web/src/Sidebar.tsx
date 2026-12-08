@@ -12,6 +12,7 @@ import { reflow, screenOptions } from './screen'
 import { Verification } from './Verification'
 import { sessionTone, type TicketView } from './status'
 import { ToolCall } from './ToolCall'
+import { isShortcut } from './keys'
 
 interface Props {
   view: TicketView | null
@@ -136,10 +137,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
-      const target = event.target as HTMLElement | null
-      // An open dialog takes these keys, not the sidebar under it.
-      if (target?.closest('input, textarea, select, [contenteditable]') || document.querySelector('.scrim')) return
+      if (!isShortcut(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
@@ -475,7 +473,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                   {modelLabel(session)}
                 </span>
               )}
-              <span className="hint">{blocked ? 'I to answer in the terminal above' : 'Enter to send, Shift+Enter for a new line · I to type here, Esc to leave, Esc again to close'}</span>
+              <span className="hint">{blocked ? 'I to answer in the terminal above' : 'Enter to send, Shift+Enter for a new line · Esc to leave · ? for all shortcuts'}</span>
               <span className="spacer" />
               {view && !blocked && !transcript.some((item) => item.role === 'user' && item.kind === 'text') && (
                 <button disabled={busy} onClick={() => call('implement', { ticketId: view.ticket.id })}>

@@ -7,6 +7,8 @@ import { api, useLive } from './api'
 import { FocusContext, nodeTypes } from './nodes'
 import { ProjectDialog } from './ProjectDialog'
 import { Search } from './Search'
+import { isShortcut, stepSession } from './keys'
+import { Shortcuts } from './Shortcuts'
 import { SessionList } from './SessionList'
 import { Sidebar } from './Sidebar'
 import { viewTickets } from './status'
@@ -44,6 +46,19 @@ export function App() {
 
   const [watched, setWatched] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [showShortcuts, setShowShortcuts] = useState(false)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isShortcut(event)) return
+      if (event.key === '?') setShowShortcuts(true)
+      else if (event.key === 'j' || event.key === 'k') stepSession(event.key === 'j' ? 1 : -1)
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const alertError = (err: Error) => setNotice(err.message)
   const { board, sessions, herdrError, connected, transcript } = useLive(watched)
 
@@ -320,6 +335,9 @@ export function App() {
         />
         <div className="topbar-side is-end">
         <UsageMeters usage={board.usage} />
+        <button className="ghost shortcuts-button" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+          ?
+        </button>
         {board.linearConfigured && (
           <button
             disabled={syncing}
@@ -434,6 +452,7 @@ export function App() {
       {wallEdit && <WallDialog project={wallEdit.project} entry={wallEdit.entry} onClose={() => setWallEdit(null)} />}
       {dialog && <ProjectDialog project={dialog} defaultRepo={board.defaultRepo} onClose={() => setDialog(null)} />}
       {draft && <DraftDialog ticket={draft} onClose={() => setDraft(null)} />}
+      {showShortcuts && <Shortcuts onClose={() => setShowShortcuts(false)} />}
     </div>
   )
 }
