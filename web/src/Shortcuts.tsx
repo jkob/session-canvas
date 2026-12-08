@@ -9,6 +9,7 @@ const KEYS: Array<[keys: string[], what: string]> = [
   [['Esc'], 'Leave the field you are typing in, then close the dialog or the sidebar'],
   [['↑', '↓'], 'In search: move through the results; Enter opens one'],
   [['⌘', 'Enter'], 'In search: open a pull request on GitHub'],
+  [['Pinch'], 'Zoom the canvas (⌘ and scroll with a mouse); swipe with two fingers to move around it'],
   [['?'], 'Show these shortcuts'],
 ]
 
