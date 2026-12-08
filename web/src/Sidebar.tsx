@@ -132,6 +132,29 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   useEffect(() => setSentAt(0), [paneId])
   const options = blocked ? screenOptions(screen) : []
   const screenBox = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
+
+  // From anywhere but a text field: I jumps to the open session's message box (its terminal while it asks something), Esc closes the sidebar.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.key === 'Escape') {
+        // A dialog over the canvas is what Esc is meant for then, not the sidebar under it.
+        if (document.querySelector('.scrim')) return
+        event.preventDefault()
+        onClose()
+      } else if (event.key.toLowerCase() === 'i') {
+        const box = blocked ? screenBox.current : composer.current
+        if (!box) return
+        event.preventDefault()
+        box.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [blocked, onClose])
 
   useEffect(() => {
     setError(null)
@@ -433,6 +456,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               </div>
             )}
             <textarea
+              ref={composer}
               value={draft}
               rows={3}
               placeholder={blocked ? 'Answer the question above first' : session.status === 'working' ? 'Add a message while it works…' : boss ? 'Ask about the project…' : 'Message this session…'}
@@ -442,6 +466,8 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   sendPrompt()
+                } else if (e.key === 'Escape') {
+                  e.currentTarget.blur()
                 }
               }}
             />
@@ -451,7 +477,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                   {modelLabel(session)}
                 </span>
               )}
-              <span className="hint">Enter to send, Shift+Enter for a new line</span>
+              <span className="hint">Enter to send, Shift+Enter for a new line · I to type here, Esc to leave, Esc again to close</span>
               <span className="spacer" />
               {view && !blocked && !transcript.some((item) => item.role === 'user' && item.kind === 'text') && (
                 <button disabled={busy} onClick={() => call('implement', { ticketId: view.ticket.id })}>
