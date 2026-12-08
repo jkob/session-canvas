@@ -51,8 +51,9 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!isShortcut(event)) return
-      if (event.key === '?') setShowShortcuts(true)
-      else if (event.key === 'j' || event.key === 'k') stepSession(event.key === 'j' ? 1 : -1)
+      const key = event.key.toLowerCase()
+      if (key === '?') setShowShortcuts(true)
+      else if (key === 'j' || key === 'k') stepSession(key === 'j' ? 1 : -1)
       else return
       event.preventDefault()
     }
