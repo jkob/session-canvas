@@ -24,7 +24,7 @@ function userText(text: string): string | null {
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join('\n')
+  return content.map((part) => (part.type === 'text' ? part.text : part.type === 'tool_reference' ? part.tool_name : `[${part.type}]`)).join('\n')
 }
 
 /** Turns one transcript line into the items shown in the conversation view. */
