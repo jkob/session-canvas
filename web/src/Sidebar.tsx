@@ -11,6 +11,7 @@ import { PullRequests } from './PullRequests'
 import { reflow, screenOptions } from './screen'
 import { Verification } from './Verification'
 import { sessionTone, type TicketView } from './status'
+import { ToolCall } from './ToolCall'
 
 interface Props {
   view: TicketView | null
@@ -42,12 +43,6 @@ const KEYS: Array<[label: string, key: string]> = [
   ['Space', 'space'],
 ]
 
-function toolSummary(item: TranscriptItem): string {
-  const input = (item.toolInput ?? {}) as Record<string, unknown>
-  const value = input.description ?? input.command ?? input.file_path ?? input.pattern ?? input.query ?? input.prompt ?? input.skill ?? ''
-  return String(value).split('\n')[0].slice(0, 120)
-}
-
 const KEY_NAMES: Record<string, string> = {
   ArrowUp: 'up',
   ArrowDown: 'down',
@@ -75,18 +70,7 @@ function Conversation({ items }: { items: TranscriptItem[] }) {
       {items.map((item) => {
         if (item.kind === 'result') return null
         if (item.kind === 'tool') {
-          const result = results.get(item.toolUseId)
-          return (
-            <details key={item.id} className={`tool${result?.isError ? ' is-error' : ''}`}>
-              <summary>
-                <span className="tool-name">{item.toolName}</span>
-                <span className="tool-summary">{toolSummary(item)}</span>
-                {!result && <span className="tool-running">running</span>}
-              </summary>
-              <pre>{JSON.stringify(item.toolInput, null, 2)}</pre>
-              {result && <pre className="tool-result">{result.text || '(no output)'}</pre>}
-            </details>
-          )
+          return <ToolCall key={item.id} item={item} result={results.get(item.toolUseId)} />
         }
         if (item.role === 'assistant') return <AssistantText key={item.id} text={item.text} />
         return (
