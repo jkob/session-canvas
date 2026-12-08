@@ -5,9 +5,10 @@ import { openHeads, testIsStale } from '../../shared'
 import { Avatar, MergeBadge, VerifyBadge } from './icons'
 import type { TicketView } from './status'
 import { Wall } from './Wall'
+import { ProgressBar, progressCounts } from './Progress'
 
 export type ProjectNode = Node<
-  { project: Project; needsYou: number; working: number; questions: number; onBoss: () => void; bossStatus: string | null; cruise: Cruise | null; onCruise: (on: boolean) => void; onSync: () => void; onTidy: () => void; onEdit: () => void; plan: Plan | null; canScope: boolean; onScope: () => void; onApprove: () => void; onDiscard: () => void; onResized: (w: number, h: number) => void; theirs: number; onOnlyMine: () => void; reviews: Array<ReviewRequest & { identifier: string }> },
+  { project: Project; views: TicketView[]; needsYou: number; working: number; questions: number; onBoss: () => void; bossStatus: string | null; cruise: Cruise | null; onCruise: (on: boolean) => void; onSync: () => void; onTidy: () => void; onEdit: () => void; plan: Plan | null; canScope: boolean; onScope: () => void; onApprove: () => void; onDiscard: () => void; onResized: (w: number, h: number) => void; theirs: number; onOnlyMine: () => void; reviews: Array<ReviewRequest & { identifier: string }> },
   'project'
 >
 export type TicketNode = Node<{ view: TicketView; selected: boolean; onOpen: () => void }, 'ticket'>
@@ -42,6 +43,7 @@ function CruiseButton({ cruise, onCruise, what }: { cruise: Cruise | null; onCru
 
 export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
   const { project, needsYou, working } = data
+  const { done, total } = progressCounts(data.views)
   return (
     <div className="area">
       <NodeResizer
@@ -54,6 +56,14 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
       />
       <header className="area-head">
         <strong>{project.name}</strong>
+        {total > 0 && (
+          <span className="area-progress" title={`${done} of ${total} tickets done`}>
+            <ProgressBar views={data.views} />
+            <span className="progress-count">
+              {done}/{total}
+            </span>
+          </span>
+        )}
         {needsYou > 0 && <span className="count needs-you">{needsYou} need you</span>}
         {working > 0 && <span className="count working">{working} working</span>}
         {data.questions > 0 && (
