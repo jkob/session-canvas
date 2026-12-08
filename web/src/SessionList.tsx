@@ -125,7 +125,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
   const others = [...otherSessions].sort(byUrgency)
   const othersWaiting = others.filter(needsAttention).length
   return (
-    <section className="other">
+    <section className="other session-panel">
       <h3>Project bosses</h3>
       <p className="hint">One per project, for questions and direction.</p>
       {projects.map((project) => {
