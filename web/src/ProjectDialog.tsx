@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import type { Project } from '../../shared'
 import { api } from './api'
+import { useEscape } from './useEscape'
 
 export function ProjectDialog({ project, defaultRepo, onClose }: { project: Project; defaultRepo: string; onClose: () => void }) {
+  useEscape(onClose)
   const [repoPath, setRepoPath] = useState(project.repoPath ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)

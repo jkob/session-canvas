@@ -1,7 +1,9 @@
 import type { DraftTicket } from '../../shared'
+import { useEscape } from './useEscape'
 
 /** Shows one draft ticket in full: what it is for, how it will be checked and what it waits on. */
 export function DraftDialog({ ticket, onClose }: { ticket: DraftTicket; onClose: () => void }) {
+  useEscape(onClose)
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog draft-dialog">

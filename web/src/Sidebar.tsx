@@ -134,15 +134,13 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const screenBox = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
 
-  // From anywhere but a text field: I jumps to the open session's message box (its terminal while it asks something), Esc closes the sidebar.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      // An open dialog takes these keys, not the sidebar under it.
+      if (target?.closest('input, textarea, select, [contenteditable]') || document.querySelector('.scrim')) return
       if (event.key === 'Escape') {
-        // A dialog over the canvas is what Esc is meant for then, not the sidebar under it.
-        if (document.querySelector('.scrim')) return
         event.preventDefault()
         onClose()
       } else if (event.key.toLowerCase() === 'i') {
@@ -477,7 +475,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                   {modelLabel(session)}
                 </span>
               )}
-              <span className="hint">Enter to send, Shift+Enter for a new line · I to type here, Esc to leave, Esc again to close</span>
+              <span className="hint">{blocked ? 'I to answer in the terminal above' : 'Enter to send, Shift+Enter for a new line · I to type here, Esc to leave, Esc again to close'}</span>
               <span className="spacer" />
               {view && !blocked && !transcript.some((item) => item.role === 'user' && item.kind === 'text') && (
                 <button disabled={busy} onClick={() => call('implement', { ticketId: view.ticket.id })}>
