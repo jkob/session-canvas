@@ -393,6 +393,7 @@ export function App() {
             nodesConnectable={false}
             deleteKeyCode={null}
             minZoom={0.2}
+            panOnScroll
             fitView
             onInit={(instance) => (flow.current = instance)}
             fitViewOptions={{ maxZoom: 1, padding: 0.15 }}
