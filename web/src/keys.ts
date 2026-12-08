@@ -1,8 +1,8 @@
-/** Returns true when a key press is free for a canvas shortcut: no modifier key, not typed into a field, and no dialog open. */
+/** Returns true when a key press is free for a canvas shortcut: no modifier key, not typed into a field or a session's terminal, and no dialog open. */
 export function isShortcut(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return false
   const target = event.target as HTMLElement | null
-  return !target?.closest('input, textarea, select, [contenteditable]') && !document.querySelector('.scrim')
+  return !target?.closest('input, textarea, select, [contenteditable], .screen') && !document.querySelector('.scrim')
 }
 
 /** Opens the next or previous session in the left list, in the order it shows them, stopping at either end. */

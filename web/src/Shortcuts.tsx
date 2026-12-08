@@ -7,6 +7,7 @@ const KEYS: Array<[keys: string[], what: string]> = [
   [['I'], 'Type in the open session, or answer in its terminal while it asks something'],
   [['Enter'], 'Send the message; Shift+Enter starts a new line'],
   [['Esc'], 'Leave the field you are typing in, then close the dialog or the sidebar'],
+  [['↑', '↓'], 'In search: move through the results; Enter opens one'],
   [['⌘', 'Enter'], 'In search: open a pull request on GitHub'],
   [['?'], 'Show these shortcuts'],
 ]
@@ -30,7 +31,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </dl>
-        <p className="hint">Letter keys work anywhere except while you type in a field.</p>
+        <p className="hint">Letter keys work anywhere except while you type in a field. In a session's terminal every key, Esc too, goes to the session.</p>
         <div className="dialog-actions">
           <span className="spacer" />
           <button onClick={onClose}>Close</button>
