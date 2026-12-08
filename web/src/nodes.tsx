@@ -57,7 +57,7 @@ export function ProjectArea({ data, selected }: NodeProps<ProjectNode>) {
       <header className="area-head">
         <strong>{project.name}</strong>
         {total > 0 && (
-          <span className="area-progress" title={`${done} of ${total} tickets done`}>
+          <span className="area-progress" title={`${done} of the project's ${total} tickets done, counting everyone's`}>
             <ProgressBar views={data.views} />
             <span className="progress-count">
               {done}/{total}

@@ -1,6 +1,7 @@
+import { ticketClosed } from '../../shared'
 import type { TicketView } from './status'
 
-export const isDone = (view: TicketView) => view.ticket.stateType === 'completed' || view.ticket.stateType === 'canceled'
+export const isDone = (view: TicketView) => ticketClosed(view.ticket)
 
 /** Counts the tickets that are done and the ones in progress. */
 export function progressCounts(views: TicketView[]) {
@@ -10,11 +11,11 @@ export function progressCounts(views: TicketView[]) {
 }
 
 /** A bar of done tickets, then the ones in progress, out of all of them. */
-export function ProgressBar({ views, className = '' }: { views: TicketView[]; className?: string }) {
+export function ProgressBar({ views }: { views: TicketView[] }) {
   const { done, started, total } = progressCounts(views)
   const width = (n: number) => `${(n / (total || 1)) * 100}%`
   return (
-    <div className={`progress-bar ${className}`.trim()} role="img" aria-label={`${done} of ${total} done, ${started} in progress`}>
+    <div className="progress-bar" role="img" aria-label={`${done} of ${total} done, ${started} in progress`}>
       <i className="is-done" style={{ width: width(done) }} />
       <i className="is-started" style={{ width: width(started) }} />
     </div>
