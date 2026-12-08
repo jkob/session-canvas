@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Project, WallEntry } from '../../shared'
 import { api } from './api'
+import { useEscape } from './useEscape'
 
 interface Props {
   project: Project
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function WallDialog({ project, entry, onClose }: Props) {
+  useEscape(onClose)
   const existing = 'id' in entry ? entry : null
   const [kind, setKind] = useState(entry.kind)
   const [question, setQuestion] = useState(existing?.question ?? '')
