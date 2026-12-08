@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import type { TranscriptItem } from '../../shared'
 
 type Input = Record<string, unknown>
 
 const MAX_TEXT = 8000
+const cap = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut)` : text)
 const str = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value))
 const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 160)
 const shortPath = (path: unknown) => str(path).split('/').slice(-3).join('/')
@@ -42,6 +44,7 @@ function summary(tool: string, input: Input): string {
     case 'Read':
     case 'Write':
     case 'Edit':
+    case 'MultiEdit':
     case 'NotebookEdit':
       return shortPath(input.file_path ?? input.notebook_path)
     case 'Grep':
@@ -66,10 +69,10 @@ function summary(tool: string, input: Input): string {
 function Diff({ before, after }: { before: string; after: string }) {
   return (
     <pre className="tool-code tool-diff">
-      {before.split('\n').map((line, i) => (
+      {(before ? cap(before).split('\n') : []).map((line, i) => (
         <span key={`-${i}`} className="is-removed">{`- ${line}\n`}</span>
       ))}
-      {after.split('\n').map((line, i) => (
+      {cap(after).split('\n').map((line, i) => (
         <span key={`+${i}`} className="is-added">{`+ ${line}\n`}</span>
       ))}
     </pre>
@@ -78,7 +81,7 @@ function Diff({ before, after }: { before: string; after: string }) {
 
 /** Lists a call's arguments: short ones as label and value, long text as its own block. */
 function Fields({ input, skip = [] }: { input: Input; skip?: string[] }) {
-  const entries = Object.entries(input).filter(([key, value]) => !skip.includes(key) && value !== undefined && value !== '')
+  const entries = Object.entries(input).filter(([key, value]) => !skip.includes(key) && value != null && value !== '')
   const isBlock = (value: unknown) =>
     typeof value === 'string' ? value.includes('\n') || value.length > 80 : typeof value === 'object' && value !== null && JSON.stringify(value).length > 80
   const short = entries.filter(([, value]) => !isBlock(value))
@@ -98,7 +101,7 @@ function Fields({ input, skip = [] }: { input: Input; skip?: string[] }) {
       {long.map(([key, value]) => (
         <div key={key} className="tool-block">
           <span className="tool-label">{key.replace(/_/g, ' ')}</span>
-          <pre className="tool-code">{typeof value === 'string' ? value.slice(0, MAX_TEXT) : JSON.stringify(value, null, 2)}</pre>
+          <pre className="tool-code">{cap(typeof value === 'string' ? value : JSON.stringify(value, null, 2))}</pre>
         </div>
       ))}
     </>
@@ -111,7 +114,7 @@ function Body({ tool, input }: { tool: string; input: Input }) {
       return (
         <>
           {Boolean(input.description) && <p className="tool-note">{str(input.description)}</p>}
-          <pre className="tool-code">$ {str(input.command)}</pre>
+          <pre className="tool-code">$ {cap(str(input.command))}</pre>
           <Fields input={input} skip={['command', 'description']} />
         </>
       )
@@ -126,7 +129,16 @@ function Body({ tool, input }: { tool: string; input: Input }) {
       return (
         <>
           <p className="tool-note">{str(input.file_path)}</p>
-          <pre className="tool-code">{str(input.content).slice(0, MAX_TEXT)}</pre>
+          <pre className="tool-code">{cap(str(input.content))}</pre>
+        </>
+      )
+    case 'MultiEdit':
+      return (
+        <>
+          <p className="tool-note">{str(input.file_path)}</p>
+          {(Array.isArray(input.edits) ? (input.edits as Input[]) : []).map((edit, i) => (
+            <Diff key={i} before={str(edit.old_string)} after={str(edit.new_string)} />
+          ))}
         </>
       )
     default:
@@ -138,17 +150,17 @@ function Body({ tool, input }: { tool: string; input: Input }) {
 function resultText(tool: string, text: string): string {
   if (tool === 'ToolSearch') return toolNames(text.split('\n').filter(Boolean)).join('\n')
   const trimmed = text.trim()
-  if (/^[[{]/.test(trimmed)) {
-    try {
-      const data = JSON.parse(trimmed)
-      const values = data && typeof data === 'object' && !Array.isArray(data) ? Object.values(data) : []
-      // A reply that is only a message, as MCP errors are, reads better as that message.
-      return values.length === 1 && typeof values[0] === 'string' ? values[0] : JSON.stringify(data, null, 2)
-    } catch {
-      // Not JSON after all: shown as written.
-    }
+  // Long numbers would lose digits on the way through JSON.parse.
+  if (!/^[[{]/.test(trimmed) || /\d{16,}/.test(trimmed)) return text
+  try {
+    const data = JSON.parse(trimmed)
+    const keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : []
+    // A reply that is only a message, as MCP errors are, reads better as that message.
+    if (keys.length === 1 && ['message', 'error'].includes(keys[0]) && typeof data[keys[0]] === 'string') return data[keys[0]]
+    return JSON.stringify(data, null, 2)
+  } catch {
+    return text
   }
-  return text
 }
 
 /** Shows one tool call as Claude's terminal does: the tool, what it was asked, and what came back. */
@@ -156,20 +168,22 @@ export function ToolCall({ item, result }: { item: TranscriptItem; result: Trans
   const tool = item.toolName ?? ''
   const input = (item.toolInput ?? {}) as Input
   const title = toolTitle(tool)
+  // The body is built only once opened, so a long session does not lay out every call's input on each update.
+  const [open, setOpen] = useState(false)
   return (
-    <details className={`tool${result?.isError ? ' is-error' : ''}`}>
+    <details className={`tool${result?.isError ? ' is-error' : ''}`} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <span className="tool-name">{title.name}</span>
         {title.action && <span className="tool-action">{title.action}</span>}
         <span className="tool-summary">{summary(tool, input)}</span>
         {!result && <span className="tool-running">running</span>}
       </summary>
-      {!(tool === 'ToolSearch' && str(input.query).startsWith('select:')) && (
+      {open && !(tool === 'ToolSearch' && str(input.query).startsWith('select:')) && (
         <div className="tool-body">
           <Body tool={tool} input={input} />
         </div>
       )}
-      {result && <pre className="tool-result">{result.text ? resultText(tool, result.text) : '(no output)'}</pre>}
+      {open && result && <pre className="tool-result">{result.text ? resultText(tool, result.text) : '(no output)'}</pre>}
     </details>
   )
 }
