@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
 import { config, expand, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
@@ -408,7 +408,7 @@ async function startBoss(projectId: number, scoping = false) {
   return { paneId: created.root_pane.pane_id, resumed: resume.length > 0 }
 }
 
-const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
+const ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60 * 1000
 
 /** Writes files attached to a message into data/attachments and returns their paths, for the session to open. */
 function saveAttachments(list: unknown): string[] {
@@ -418,9 +418,13 @@ function saveAttachments(list: unknown): string[] {
   }
   const dir = path.join(config.dataDir, 'attachments')
   fs.mkdirSync(dir, { recursive: true })
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name)
+    if (Date.now() - fs.statSync(file).mtimeMs > ATTACHMENT_KEEP_MS) fs.rmSync(file, { force: true })
+  }
   const decoded = list.map((item: { name: string; data: string }) => ({ name: item.name, bytes: Buffer.from(item.data, 'base64') }))
-  const tooBig = decoded.find((item) => item.bytes.length > ATTACHMENT_MAX_BYTES)
-  if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than 25 MB`)
+  const tooBig = decoded.find((item) => item.bytes.length > ATTACHMENT_MAX_MB * 1024 * 1024)
+  if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than ${ATTACHMENT_MAX_MB} MB`)
   return decoded.map(({ name, bytes }) => {
     const safeName = name.replace(/[^\w.-]+/g, '-').slice(-80) || 'file'
     const file = path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeName}`)
@@ -649,10 +653,16 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     }
     case 'POST sessions/:id/prompt': {
       const text = typeof body.text === 'string' ? body.text.trim() : ''
+      const target = requirePane(id)
+      if (!text && !body.attachments?.length) throw new HttpError(400, 'Nothing to send')
       const files = saveAttachments(body.attachments)
-      if (!text && !files.length) throw new HttpError(400, 'Nothing to send')
       const listed = files.length ? `Attached files:\n${files.join('\n')}` : ''
-      await herdr('agent.prompt', { target: requirePane(id), text: [text, listed].filter(Boolean).join('\n\n') })
+      try {
+        await herdr('agent.prompt', { target, text: [text, listed].filter(Boolean).join('\n\n') })
+      } catch (err) {
+        for (const file of files) fs.rmSync(file, { force: true })
+        throw err
+      }
       return { ok: true }
     }
     case 'POST sessions/:id/implement': {
@@ -720,7 +730,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') {
       if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'JSON only')
       const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(chunk)
+      let size = 0
+      for await (const chunk of req) {
+        size += chunk.length
+        // Base64 makes attachments a third larger; leave room for the message text.
+        if (size > (ATTACHMENTS_TOTAL_MAX_MB * 4 / 3 + 1) * 1024 * 1024) throw new HttpError(413, `Attachments together are larger than ${ATTACHMENTS_TOTAL_MAX_MB} MB`)
+        chunks.push(chunk)
+      }
       body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
     }
     reply(200, await route(req.method ?? 'GET', url.pathname, url.searchParams, body))

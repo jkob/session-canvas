@@ -180,6 +180,9 @@ export const testIsStale = (run: Pick<Run, 'stage' | 'testedSha'> | null | undef
 
 export const WALL_SHARE_LIMIT = 15
 
+export const ATTACHMENT_MAX_MB = 25
+export const ATTACHMENTS_TOTAL_MAX_MB = 75
+
 export interface DraftTicket {
   key: string
   title: string
