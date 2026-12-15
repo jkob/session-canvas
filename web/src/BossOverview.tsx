@@ -1,8 +1,10 @@
 import type { Lane, WallEntry } from '../../shared'
 import type { TicketView } from './status'
+import { OpenInLinear } from './LinearTab'
 import { isDone, ProgressBar, progressCounts } from './Progress'
 
 interface Props {
+  linearUrl: string | null
   views: TicketView[]
   wall: WallEntry[]
   lanes: Lane[]
@@ -46,7 +48,7 @@ function TicketList({ title, views, note, onOpenTicket }: { title: string; views
 }
 
 /** The project at a glance: progress per milestone and everything currently waiting on the user. */
-export function BossOverview({ views, wall, lanes, onOpenTicket }: Props) {
+export function BossOverview({ views, wall, lanes, linearUrl, onOpenTicket }: Props) {
   const questions = wall.filter((e) => e.status === 'open' || e.status === 'proposed')
   const needsYou = views.filter((v) => v.tone === 'needs-you' && v.sessions.some((s) => s.status === 'blocked' || s.status === 'done'))
   const ready = views.filter((v) => !isDone(v) && readyToMerge(v))
@@ -56,6 +58,7 @@ export function BossOverview({ views, wall, lanes, onOpenTicket }: Props) {
 
   return (
     <div className="linear-tab overview">
+      {linearUrl && <OpenInLinear href={linearUrl} />}
       <section>
         <Progress label="Whole project" views={views} />
         {lanes.map((lane) => (

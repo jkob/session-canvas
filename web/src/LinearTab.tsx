@@ -3,6 +3,14 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { IssueDetail, Ticket } from '../../shared'
 import { api } from './api'
+import { LinearIcon } from './icons'
+
+export const OpenInLinear = ({ href }: { href: string }) => (
+  <a className="button open-linear" href={href} target="_blank" rel="noreferrer">
+    <LinearIcon />
+    Open in Linear
+  </a>
+)
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -42,26 +50,29 @@ export function LinearTab({ ticket }: { ticket: Ticket }) {
 
   return (
     <div className="linear-tab">
-      <dl className="facts">
-        {facts.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-        {detail.labels.length > 0 && (
-          <div>
-            <dt>Labels</dt>
-            <dd className="labels">
-              {detail.labels.map((label) => (
-                <span key={label.name} className="chip" style={{ '--chip': label.color } as React.CSSProperties}>
-                  {label.name}
-                </span>
-              ))}
-            </dd>
-          </div>
-        )}
-      </dl>
+      <div className="linear-head">
+        <dl className="facts">
+          {facts.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+          {detail.labels.length > 0 && (
+            <div>
+              <dt>Labels</dt>
+              <dd className="labels">
+                {detail.labels.map((label) => (
+                  <span key={label.name} className="chip" style={{ '--chip': label.color } as React.CSSProperties}>
+                    {label.name}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
+        <OpenInLinear href={ticket.url} />
+      </div>
 
       <section className="prose">
         {detail.description ? <Text>{detail.description}</Text> : <p className="hint">No description.</p>}

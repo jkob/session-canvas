@@ -338,6 +338,11 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       setBusy(false)
     }
   }
+  const showInHerdr = session && (
+    <button className="locate herdr-link" onClick={() => call('focus', {})} title="Switch herdr to this session's terminal">
+      Show in herdr
+    </button>
+  )
   const noUserMessage = !transcript.some((item) => item.role === 'user' && item.kind === 'text')
 
   return (
@@ -347,18 +352,27 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         <div className="sidebar-title">
           {view ? (
             <>
-<button className="identifier locate" onClick={() => onLocate(view.ticket.id)} title="Show this ticket on the canvas">
-                {view.ticket.identifier}
-              </button>
+              <div className="title-line">
+                <button className="identifier locate" onClick={() => onLocate(view.ticket.id)} title="Show this ticket on the canvas">
+                  {view.ticket.identifier}
+                </button>
+                {showInHerdr}
+              </div>
               <h2>{view.ticket.title}</h2>
             </>
           ) : boss ? (
             <>
-              <span className="eyebrow">Project boss</span>
+              <div className="title-line">
+                <span className="eyebrow">Project boss</span>
+                {showInHerdr}
+              </div>
               <h2>{boss.project.name}</h2>
             </>
           ) : (
-            <h2>{session?.title || 'Session'}</h2>
+            <>
+              {showInHerdr && <div className="title-line">{showInHerdr}</div>}
+              <h2>{session?.title || 'Session'}</h2>
+            </>
           )}
         </div>
         <button className="ghost" onClick={onClose} aria-label="Close">
@@ -368,18 +382,6 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       <div className="sidebar-meta">
         {tone && <span className={`pill tone-${tone.tone}`}>{tone.label}</span>}
         {session && <span className="path" title={session.cwd}>{session.cwd.split(/[\\/]/).slice(-2).join('/')}</span>}
-        <span className="spacer" />
-        {(view || boss?.project.linearUrl) && (
-          <a className="button" href={view ? view.ticket.url : boss!.project.linearUrl!} target="_blank" rel="noreferrer">
-            <LinearIcon />
-            Open in Linear
-          </a>
-        )}
-        {session && (
-          <button className="ghost" onClick={() => call('focus', {})} title="Switch herdr to this session's terminal">
-            Show in herdr
-          </button>
-        )}
       </div>
       {view && <PullRequests ticket={view.ticket} />}
       {view && (
@@ -394,7 +396,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
             </button>
           )}
           <button className={tab === 'linear' ? 'is-active' : ''} onClick={() => setTab('linear')}>
-            <LinearIcon /> Linear ticket
+            <LinearIcon /> Linear
           </button>
         </nav>
       )}
@@ -414,7 +416,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         </div>
       )}
       {showLinear && view && <LinearTab ticket={view.ticket} />}
-      {showLinear && boss && <BossOverview views={boss.views} wall={boss.wall} lanes={boss.lanes} onOpenTicket={onOpenTicket} />}
+      {showLinear && boss && <BossOverview views={boss.views} wall={boss.wall} lanes={boss.lanes} linearUrl={boss.project.linearUrl} onOpenTicket={onOpenTicket} />}
       {!awayFromSession && !session && boss && (
         <div className="empty">
           <p>
