@@ -408,6 +408,27 @@ async function startBoss(projectId: number, scoping = false) {
   return { paneId: created.root_pane.pane_id, resumed: resume.length > 0 }
 }
 
+const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
+
+/** Writes files attached to a message into data/attachments and returns their paths, for the session to open. */
+function saveAttachments(list: unknown): string[] {
+  if (list === undefined) return []
+  if (!Array.isArray(list) || list.some((item) => typeof item?.name !== 'string' || typeof item?.data !== 'string')) {
+    throw new HttpError(400, 'Attachments must be a list of { name, data } with base64 data')
+  }
+  const dir = path.join(config.dataDir, 'attachments')
+  fs.mkdirSync(dir, { recursive: true })
+  const decoded = list.map((item: { name: string; data: string }) => ({ name: item.name, bytes: Buffer.from(item.data, 'base64') }))
+  const tooBig = decoded.find((item) => item.bytes.length > ATTACHMENT_MAX_BYTES)
+  if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than 25 MB`)
+  return decoded.map(({ name, bytes }) => {
+    const safeName = name.replace(/[^\w.-]+/g, '-').slice(-80) || 'file'
+    const file = path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeName}`)
+    fs.writeFileSync(file, bytes)
+    return file
+  })
+}
+
 function requirePane(paneId: string) {
   if (!sessions.some((session) => session.paneId === paneId)) throw new HttpError(404, 'Session not found')
   return paneId
@@ -626,10 +647,14 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       pollSessions()
       return started
     }
-    case 'POST sessions/:id/prompt':
-      if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'Nothing to send')
-      await herdr('agent.prompt', { target: requirePane(id), text: body.text })
+    case 'POST sessions/:id/prompt': {
+      const text = typeof body.text === 'string' ? body.text.trim() : ''
+      const files = saveAttachments(body.attachments)
+      if (!text && !files.length) throw new HttpError(400, 'Nothing to send')
+      const listed = files.length ? `Attached files:\n${files.join('\n')}` : ''
+      await herdr('agent.prompt', { target: requirePane(id), text: [text, listed].filter(Boolean).join('\n\n') })
       return { ok: true }
+    }
     case 'POST sessions/:id/implement': {
       const ticket = store.ticket(Number(body.ticketId))
       if (!ticket) throw new HttpError(404, 'Ticket not found')
