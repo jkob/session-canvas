@@ -90,6 +90,8 @@ interface Attachment {
   preview: string | null
 }
 
+const NO_ATTACHMENTS: Attachment[] = []
+
 const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -132,7 +134,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const [busy, setBusy] = useState(false)
   const [screen, setScreen] = useState<string | null>(null)
   const [sentAt, setSentAt] = useState(0)
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [attachmentsByPane, setAttachmentsByPane] = useState<Record<string, Attachment[]>>({})
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const nextAttachment = useRef(0)
@@ -141,6 +143,9 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const paneId = session?.paneId ?? null
   const currentPane = useRef(paneId)
   currentPane.current = paneId
+  const attachments = (paneId && attachmentsByPane[paneId]) || NO_ATTACHMENTS
+  const allAttachments = useRef(attachmentsByPane)
+  allAttachments.current = attachmentsByPane
   const draftKey = session ? (session.sessionId ?? session.paneId) : null
   const setDraft = (text: string) => {
     setDraftText(text)
@@ -182,12 +187,14 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     stick.current = true
   }, [paneId, draftKey])
 
-  const clearAttachments = () =>
-    setAttachments((current) => {
-      current.forEach((item) => item.preview && URL.revokeObjectURL(item.preview))
-      return []
+  /** Removes a session's attachments, the given ids or all of them, and frees their previews. */
+  const dropAttachments = (pane: string, ids: Set<number> | null) =>
+    setAttachmentsByPane((current) => {
+      const list = current[pane] ?? []
+      list.forEach((item) => (!ids || ids.has(item.id)) && item.preview && URL.revokeObjectURL(item.preview))
+      return { ...current, [pane]: ids ? list.filter((item) => !ids.has(item.id)) : [] }
     })
-  useEffect(() => clearAttachments, [paneId])
+  useEffect(() => () => Object.values(allAttachments.current).flat().forEach((item) => item.preview && URL.revokeObjectURL(item.preview)), [])
   useEffect(() => {
     // A file dropped beside the input would otherwise make the browser open it in place of the canvas.
     const ignoreFileDrop = (event: DragEvent) => {
@@ -201,21 +208,16 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     }
   }, [])
   const addFiles = (files: File[]) => {
+    if (!paneId) return
     const maxBytes = ATTACHMENT_MAX_MB * 1024 * 1024
     const tooBig = files.filter((file) => file.size > maxBytes)
     setError(tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} is larger than ${ATTACHMENT_MAX_MB} MB, so it was not attached.` : null)
     const added = files
       .filter((file) => file.size <= maxBytes)
       .map((file) => ({ id: nextAttachment.current++, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null }))
-    setAttachments((current) => [...current, ...added])
+    setAttachmentsByPane((current) => ({ ...current, [paneId]: [...(current[paneId] ?? []), ...added] }))
   }
-  const removeAttachment = (id: number) =>
-    setAttachments((current) =>
-      current.filter((item) => {
-        if (item.id === id && item.preview) URL.revokeObjectURL(item.preview)
-        return item.id !== id
-      }),
-    )
+  const removeAttachment = (id: number) => paneId && dropAttachments(paneId, new Set([id]))
 
   useEffect(() => {
     const el = scroller.current
@@ -300,14 +302,9 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     await call('prompt', { text: sent.text, attachments: files }, () => {
       // Only clear what was sent: the user may have typed, attached or switched session meanwhile.
       if (sent.key && loadDraft(sent.key) === sent.text) saveDraft(sent.key, '')
+      if (sent.pane) dropAttachments(sent.pane, sent.ids)
       if (currentPane.current !== sent.pane) return
       setDraftText((current) => (current === sent.text ? '' : current))
-      setAttachments((current) =>
-        current.filter((item) => {
-          if (sent.ids.has(item.id) && item.preview) URL.revokeObjectURL(item.preview)
-          return !sent.ids.has(item.id)
-        }),
-      )
       setSentAt(Date.now())
     })
   }
@@ -391,7 +388,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
           </button>
           {test && (
             <button className={tab === 'testing' ? 'is-active' : ''} onClick={() => setTab('testing')}>
-              <span className={`test-mark is-${test.stage ?? 'none'}`} aria-hidden="true" />
+              <span className={`dot test-mark is-${test.stage ?? 'none'}`} aria-hidden="true" />
               {test.label}
             </button>
           )}
@@ -580,8 +577,9 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               onChange={(e) => setDraft(e.target.value)}
               onPaste={(e) => {
                 const files = [...e.clipboardData.files]
-                // Office and Numbers put a picture of copied cells next to the text; paste the text then.
-                if (!files.length || e.clipboardData.types.includes('text/html')) return
+                const html = e.clipboardData.getData('text/html')
+                // Office and Numbers put a picture of copied cells next to the text; paste the text then. A copied web image is only an <img>.
+                if (!files.length || (html && !/^\s*(<meta[^>]*>\s*)?<img\b[^>]*>\s*$/i.test(html))) return
                 e.preventDefault()
                 addFiles(files)
               }}

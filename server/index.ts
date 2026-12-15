@@ -409,25 +409,33 @@ async function startBoss(projectId: number, scoping = false) {
 }
 
 const ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60 * 1000
+const attachmentsDir = path.join(config.dataDir, 'attachments')
+
+function pruneAttachments() {
+  if (!fs.existsSync(attachmentsDir)) return
+  for (const name of fs.readdirSync(attachmentsDir)) {
+    const file = path.join(attachmentsDir, name)
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > ATTACHMENT_KEEP_MS) fs.rmSync(file, { force: true })
+    } catch {}
+  }
+}
 
 /** Writes files attached to a message into data/attachments and returns their paths, for the session to open. */
 function saveAttachments(list: unknown): string[] {
-  if (list === undefined) return []
-  if (!Array.isArray(list) || list.some((item) => typeof item?.name !== 'string' || typeof item?.data !== 'string')) {
+  if (list === undefined || (Array.isArray(list) && !list.length)) return []
+  if (!Array.isArray(list) || list.some((item) => typeof item?.name !== 'string' || typeof item?.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(item.data))) {
     throw new HttpError(400, 'Attachments must be a list of { name, data } with base64 data')
   }
-  const dir = path.join(config.dataDir, 'attachments')
-  fs.mkdirSync(dir, { recursive: true })
-  for (const name of fs.readdirSync(dir)) {
-    const file = path.join(dir, name)
-    if (Date.now() - fs.statSync(file).mtimeMs > ATTACHMENT_KEEP_MS) fs.rmSync(file, { force: true })
-  }
-  const decoded = list.map((item: { name: string; data: string }) => ({ name: item.name, bytes: Buffer.from(item.data, 'base64') }))
-  const tooBig = decoded.find((item) => item.bytes.length > ATTACHMENT_MAX_MB * 1024 * 1024)
+  const tooBig = list.find((item) => (item.data.length * 3) / 4 > ATTACHMENT_MAX_MB * 1024 * 1024)
   if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than ${ATTACHMENT_MAX_MB} MB`)
-  return decoded.map(({ name, bytes }) => {
+  fs.mkdirSync(attachmentsDir, { recursive: true })
+  pruneAttachments()
+  return list.map((item: { name: string; data: string }) => {
+    const { name } = item
+    const bytes = Buffer.from(item.data, 'base64')
     const safeName = name.replace(/[^\w.-]+/g, '-').slice(-80) || 'file'
-    const file = path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeName}`)
+    const file = path.join(attachmentsDir, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeName}`)
     fs.writeFileSync(file, bytes)
     return file
   })
@@ -660,7 +668,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       try {
         await herdr('agent.prompt', { target, text: [text, listed].filter(Boolean).join('\n\n') })
       } catch (err) {
-        for (const file of files) fs.rmSync(file, { force: true })
+        // After a timeout the message may still arrive, so keep its files for the session to open.
+        const mayHaveArrived = err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply')
+        if (!mayHaveArrived) for (const file of files) fs.rmSync(file, { force: true })
         throw err
       }
       return { ok: true }
@@ -734,8 +744,11 @@ const server = http.createServer(async (req, res) => {
       for await (const chunk of req) {
         size += chunk.length
         // Base64 makes attachments a third larger; leave room for the message text.
-        if (size > (ATTACHMENTS_TOTAL_MAX_MB * 4 / 3 + 1) * 1024 * 1024) throw new HttpError(413, `Attachments together are larger than ${ATTACHMENTS_TOTAL_MAX_MB} MB`)
-        chunks.push(chunk)
+        if (size <= (ATTACHMENTS_TOTAL_MAX_MB * 4 / 3 + 1) * 1024 * 1024) chunks.push(chunk)
+      }
+      // Read to the end before refusing, or the browser sees a cut connection instead of the reason.
+      if (size > chunks.reduce((sum, chunk) => sum + chunk.length, 0)) {
+        throw new HttpError(413, `Attachments together are larger than ${ATTACHMENTS_TOTAL_MAX_MB} MB`)
       }
       body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
     }
@@ -792,6 +805,7 @@ if (config.usageEveryMs > 0) {
   usageCheck()
 }
 
+pruneAttachments()
 server.listen(config.port, '127.0.0.1', () => {
   console.log(`session-canvas server on http://127.0.0.1:${config.port}`)
   if (!config.linearApiKey) console.log('LINEAR_API_KEY is not set: Linear import is off')
