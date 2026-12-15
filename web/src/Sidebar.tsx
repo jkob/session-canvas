@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { modelLabel, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, modelLabel, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
 import { BossOverview } from './BossOverview'
 import { api, ApiError } from './api'
 import { loadDraft, saveDraft } from './drafts'
@@ -90,12 +90,10 @@ interface Attachment {
   preview: string | null
 }
 
-const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
-
 const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,?/, ''))
     reader.onerror = () => reject(new Error(`Could not read ${file.name}`))
     reader.readAsDataURL(file)
   })
@@ -141,6 +139,8 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const paneId = session?.paneId ?? null
+  const currentPane = useRef(paneId)
+  currentPane.current = paneId
   const draftKey = session ? (session.sessionId ?? session.paneId) : null
   const setDraft = (text: string) => {
     setDraftText(text)
@@ -188,11 +188,24 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       return []
     })
   useEffect(() => clearAttachments, [paneId])
+  useEffect(() => {
+    // A file dropped beside the input would otherwise make the browser open it in place of the canvas.
+    const ignoreFileDrop = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    window.addEventListener('dragover', ignoreFileDrop)
+    window.addEventListener('drop', ignoreFileDrop)
+    return () => {
+      window.removeEventListener('dragover', ignoreFileDrop)
+      window.removeEventListener('drop', ignoreFileDrop)
+    }
+  }, [])
   const addFiles = (files: File[]) => {
-    const tooBig = files.filter((file) => file.size > ATTACHMENT_MAX_BYTES)
-    setError(tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} is larger than 25 MB, so it was not attached.` : null)
+    const maxBytes = ATTACHMENT_MAX_MB * 1024 * 1024
+    const tooBig = files.filter((file) => file.size > maxBytes)
+    setError(tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} is larger than ${ATTACHMENT_MAX_MB} MB, so it was not attached.` : null)
     const added = files
-      .filter((file) => file.size <= ATTACHMENT_MAX_BYTES)
+      .filter((file) => file.size <= maxBytes)
       .map((file) => ({ id: nextAttachment.current++, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null }))
     setAttachments((current) => [...current, ...added])
   }
@@ -270,17 +283,31 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const sendKeys = (keys: string[]) => call('keys', { keys })
   const canSend = Boolean(draft.trim() || attachments.length)
   const sendPrompt = async () => {
-    if (!canSend) return
+    if (!canSend || busy) return
+    if (attachments.reduce((sum, item) => sum + item.file.size, 0) > ATTACHMENTS_TOTAL_MAX_MB * 1024 * 1024) {
+      return setError(`Attachments together are larger than ${ATTACHMENTS_TOTAL_MAX_MB} MB. Remove some and send them in another message.`)
+    }
     stick.current = true
+    setBusy(true)
+    const sent = { pane: paneId, key: draftKey, text: draft, ids: new Set(attachments.map((item) => item.id)) }
     let files
     try {
       files = await Promise.all(attachments.map(async (item) => ({ name: item.file.name, data: await toBase64(item.file) })))
     } catch (err) {
+      setBusy(false)
       return setError((err as Error).message)
     }
-    await call('prompt', { text: draft, attachments: files }, () => {
-      setDraft('')
-      clearAttachments()
+    await call('prompt', { text: sent.text, attachments: files }, () => {
+      // Only clear what was sent: the user may have typed, attached or switched session meanwhile.
+      if (sent.key && loadDraft(sent.key) === sent.text) saveDraft(sent.key, '')
+      if (currentPane.current !== sent.pane) return
+      setDraftText((current) => (current === sent.text ? '' : current))
+      setAttachments((current) =>
+        current.filter((item) => {
+          if (sent.ids.has(item.id) && item.preview) URL.revokeObjectURL(item.preview)
+          return !sent.ids.has(item.id)
+        }),
+      )
       setSentAt(Date.now())
     })
   }
@@ -553,7 +580,8 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               onChange={(e) => setDraft(e.target.value)}
               onPaste={(e) => {
                 const files = [...e.clipboardData.files]
-                if (!files.length) return
+                // Office and Numbers put a picture of copied cells next to the text; paste the text then.
+                if (!files.length || e.clipboardData.types.includes('text/html')) return
                 e.preventDefault()
                 addFiles(files)
               }}
