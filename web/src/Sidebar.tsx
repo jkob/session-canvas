@@ -134,7 +134,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const [busy, setBusy] = useState(false)
   const [screen, setScreen] = useState<string | null>(null)
   const [sentAt, setSentAt] = useState(0)
-  const [attachmentsByPane, setAttachmentsByPane] = useState<Record<string, Attachment[]>>({})
+  const [attachmentsBySession, setAttachmentsBySession] = useState<Record<string, Attachment[]>>({})
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const nextAttachment = useRef(0)
@@ -143,10 +143,10 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const paneId = session?.paneId ?? null
   const currentPane = useRef(paneId)
   currentPane.current = paneId
-  const attachments = (paneId && attachmentsByPane[paneId]) || NO_ATTACHMENTS
-  const allAttachments = useRef(attachmentsByPane)
-  allAttachments.current = attachmentsByPane
   const draftKey = session ? (session.sessionId ?? session.paneId) : null
+  const attachments = (draftKey && attachmentsBySession[draftKey]) || NO_ATTACHMENTS
+  const allAttachments = useRef(attachmentsBySession)
+  allAttachments.current = attachmentsBySession
   const setDraft = (text: string) => {
     setDraftText(text)
     if (draftKey) saveDraft(draftKey, text)
@@ -188,11 +188,11 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   }, [paneId, draftKey])
 
   /** Removes a session's attachments, the given ids or all of them, and frees their previews. */
-  const dropAttachments = (pane: string, ids: Set<number> | null) =>
-    setAttachmentsByPane((current) => {
-      const list = current[pane] ?? []
+  const dropAttachments = (key: string, ids: Set<number> | null) =>
+    setAttachmentsBySession((current) => {
+      const list = current[key] ?? []
       list.forEach((item) => (!ids || ids.has(item.id)) && item.preview && URL.revokeObjectURL(item.preview))
-      return { ...current, [pane]: ids ? list.filter((item) => !ids.has(item.id)) : [] }
+      return { ...current, [key]: ids ? list.filter((item) => !ids.has(item.id)) : [] }
     })
   useEffect(() => () => Object.values(allAttachments.current).flat().forEach((item) => item.preview && URL.revokeObjectURL(item.preview)), [])
   useEffect(() => {
@@ -208,16 +208,16 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     }
   }, [])
   const addFiles = (files: File[]) => {
-    if (!paneId) return
+    if (!draftKey) return
     const maxBytes = ATTACHMENT_MAX_MB * 1024 * 1024
     const tooBig = files.filter((file) => file.size > maxBytes)
-    setError(tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} is larger than ${ATTACHMENT_MAX_MB} MB, so it was not attached.` : null)
+    if (tooBig.length) setError(`${tooBig.map((file) => file.name).join(', ')} is larger than ${ATTACHMENT_MAX_MB} MB, so it was not attached.`)
     const added = files
       .filter((file) => file.size <= maxBytes)
       .map((file) => ({ id: nextAttachment.current++, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null }))
-    setAttachmentsByPane((current) => ({ ...current, [paneId]: [...(current[paneId] ?? []), ...added] }))
+    setAttachmentsBySession((current) => ({ ...current, [draftKey]: [...(current[draftKey] ?? []), ...added] }))
   }
-  const removeAttachment = (id: number) => paneId && dropAttachments(paneId, new Set([id]))
+  const removeAttachment = (id: number) => draftKey && dropAttachments(draftKey, new Set([id]))
 
   useEffect(() => {
     const el = scroller.current
@@ -302,7 +302,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     await call('prompt', { text: sent.text, attachments: files }, () => {
       // Only clear what was sent: the user may have typed, attached or switched session meanwhile.
       if (sent.key && loadDraft(sent.key) === sent.text) saveDraft(sent.key, '')
-      if (sent.pane) dropAttachments(sent.pane, sent.ids)
+      if (sent.key) dropAttachments(sent.key, sent.ids)
       if (currentPane.current !== sent.pane) return
       setDraftText((current) => (current === sent.text ? '' : current))
       setSentAt(Date.now())
@@ -578,8 +578,10 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               onPaste={(e) => {
                 const files = [...e.clipboardData.files]
                 const html = e.clipboardData.getData('text/html')
-                // Office and Numbers put a picture of copied cells next to the text; paste the text then. A copied web image is only an <img>.
-                if (!files.length || (html && !/^\s*(<meta[^>]*>\s*)?<img\b[^>]*>\s*$/i.test(html))) return
+                const page = html ? new DOMParser().parseFromString(html, 'text/html').body : null
+                const onlyImage = !page || (page.children.length === 1 && page.firstElementChild?.tagName === 'IMG' && !page.textContent?.trim())
+                // Office and Numbers put a picture of copied cells next to the text; paste the text then.
+                if (!files.length || !onlyImage) return
                 e.preventDefault()
                 addFiles(files)
               }}

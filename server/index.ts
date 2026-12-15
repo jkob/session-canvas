@@ -423,11 +423,12 @@ function pruneAttachments() {
 
 /** Writes files attached to a message into data/attachments and returns their paths, for the session to open. */
 function saveAttachments(list: unknown): string[] {
-  if (list === undefined || (Array.isArray(list) && !list.length)) return []
+  if (list == null || (Array.isArray(list) && !list.length)) return []
   if (!Array.isArray(list) || list.some((item) => typeof item?.name !== 'string' || typeof item?.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(item.data))) {
     throw new HttpError(400, 'Attachments must be a list of { name, data } with base64 data')
   }
-  const tooBig = list.find((item) => (item.data.length * 3) / 4 > ATTACHMENT_MAX_MB * 1024 * 1024)
+  const decodedSize = (data: string) => (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
+  const tooBig = list.find((item) => decodedSize(item.data) > ATTACHMENT_MAX_MB * 1024 * 1024)
   if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than ${ATTACHMENT_MAX_MB} MB`)
   fs.mkdirSync(attachmentsDir, { recursive: true })
   pruneAttachments()
@@ -660,7 +661,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return started
     }
     case 'POST sessions/:id/prompt': {
-      const text = typeof body.text === 'string' ? body.text.trim() : ''
+      const text = typeof body.text === 'string' && body.text.trim() ? body.text : ''
       const target = requirePane(id)
       if (!text && !body.attachments?.length) throw new HttpError(400, 'Nothing to send')
       const files = saveAttachments(body.attachments)
