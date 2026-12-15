@@ -5,11 +5,11 @@ import { modelLabel, type Lane, type Project, type Session, type TranscriptItem,
 import { BossOverview } from './BossOverview'
 import { api, ApiError } from './api'
 import { loadDraft, saveDraft } from './drafts'
-import { LinearIcon } from './icons'
+import { LinearIcon, PaperclipIcon } from './icons'
 import { LinearTab } from './LinearTab'
 import { PullRequests } from './PullRequests'
 import { reflow, screenOptions } from './screen'
-import { Verification } from './Verification'
+import { testStage, Verification } from './Verification'
 import { sessionTone, type TicketView } from './status'
 import { ToolCall } from './ToolCall'
 import { isShortcut } from './keys'
@@ -84,15 +84,35 @@ function Conversation({ items }: { items: TranscriptItem[] }) {
   )
 }
 
+interface Attachment {
+  id: number
+  file: File
+  preview: string | null
+}
+
+const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
+
+const toBase64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`))
+    reader.readAsDataURL(file)
+  })
+
 /** Asks whether to take over a ticket someone else is assigned to, when the server refused to start work on it. */
 const takesOver = (err: unknown) =>
   err instanceof ApiError && err.code === 'assigned' && window.confirm(`${err.message}. Take it over? It will be assigned to you in Linear.`)
 
 export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcript, onPickSession, onClose, onLocate, width, onResize, sessionTabSignal }: Props) {
-  const [tab, setTab] = useState<'session' | 'linear'>('session')
+  const [chosenTab, setTab] = useState<'session' | 'testing' | 'linear'>('session')
   const subjectId = view ? `t${view.ticket.id}` : boss ? `b${boss.project.id}` : null
   useEffect(() => setTab('session'), [subjectId, sessionTabSignal])
+  const test = view ? testStage(view) : null
+  const tab = chosenTab === 'testing' && !test ? 'session' : chosenTab
   const showLinear = Boolean(view || boss) && tab === 'linear'
+  const showTesting = Boolean(view) && tab === 'testing'
+  const awayFromSession = showLinear || showTesting
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault()
@@ -114,6 +134,10 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const [busy, setBusy] = useState(false)
   const [screen, setScreen] = useState<string | null>(null)
   const [sentAt, setSentAt] = useState(0)
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [dragging, setDragging] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const nextAttachment = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const paneId = session?.paneId ?? null
@@ -158,13 +182,35 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     stick.current = true
   }, [paneId, draftKey])
 
+  const clearAttachments = () =>
+    setAttachments((current) => {
+      current.forEach((item) => item.preview && URL.revokeObjectURL(item.preview))
+      return []
+    })
+  useEffect(() => clearAttachments, [paneId])
+  const addFiles = (files: File[]) => {
+    const tooBig = files.filter((file) => file.size > ATTACHMENT_MAX_BYTES)
+    setError(tooBig.length ? `${tooBig.map((file) => file.name).join(', ')} is larger than 25 MB, so it was not attached.` : null)
+    const added = files
+      .filter((file) => file.size <= ATTACHMENT_MAX_BYTES)
+      .map((file) => ({ id: nextAttachment.current++, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null }))
+    setAttachments((current) => [...current, ...added])
+  }
+  const removeAttachment = (id: number) =>
+    setAttachments((current) =>
+      current.filter((item) => {
+        if (item.id === id && item.preview) URL.revokeObjectURL(item.preview)
+        return item.id !== id
+      }),
+    )
+
   useEffect(() => {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
     if (screenBox.current) screenBox.current.scrollTop = screenBox.current.scrollHeight
   }, [transcript, screen, blocked, working, sentAt])
 
-  const unread = session?.status === 'done' && !showLinear
+  const unread = session?.status === 'done' && !awayFromSession
   const stateSeq = session?.stateSeq
   useEffect(() => {
     if (!unread || !paneId) return
@@ -222,11 +268,19 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     }
   }
   const sendKeys = (keys: string[]) => call('keys', { keys })
-  const sendPrompt = () => {
-    if (!draft.trim()) return
+  const canSend = Boolean(draft.trim() || attachments.length)
+  const sendPrompt = async () => {
+    if (!canSend) return
     stick.current = true
-    call('prompt', { text: draft }, () => {
+    let files
+    try {
+      files = await Promise.all(attachments.map(async (item) => ({ name: item.file.name, data: await toBase64(item.file) })))
+    } catch (err) {
+      return setError((err as Error).message)
+    }
+    await call('prompt', { text: draft, attachments: files }, () => {
       setDraft('')
+      clearAttachments()
       setSentAt(Date.now())
     })
   }
@@ -303,12 +357,17 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         )}
       </div>
       {view && <PullRequests ticket={view.ticket} />}
-      {view && <Verification view={view} />}
       {view && (
         <nav className="view-tabs">
           <button className={tab === 'session' ? 'is-active' : ''} onClick={() => setTab('session')}>
             Session
           </button>
+          {test && (
+            <button className={tab === 'testing' ? 'is-active' : ''} onClick={() => setTab('testing')}>
+              <span className={`test-mark is-${test.stage ?? 'none'}`} aria-hidden="true" />
+              {test.label}
+            </button>
+          )}
           <button className={tab === 'linear' ? 'is-active' : ''} onClick={() => setTab('linear')}>
             <LinearIcon /> Linear ticket
           </button>
@@ -324,9 +383,14 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
           </button>
         </nav>
       )}
+      {showTesting && view && (
+        <div className="tab-panel">
+          <Verification view={view} />
+        </div>
+      )}
       {showLinear && view && <LinearTab ticket={view.ticket} />}
       {showLinear && boss && <BossOverview views={boss.views} wall={boss.wall} lanes={boss.lanes} onOpenTicket={onOpenTicket} />}
-      {!showLinear && !session && boss && (
+      {!awayFromSession && !session && boss && (
         <div className="empty">
           <p>
             The project boss is a session for the project as a whole. Ask it how something is meant to work, where the project stands, or
@@ -339,7 +403,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
           {error && <p className="error">{error}</p>}
         </div>
       )}
-      {!showLinear && sessions.length > 1 && (
+      {!awayFromSession && sessions.length > 1 && (
         <nav className="tabs">
           {sessions.map((s, index) => (
             <button key={s.paneId} className={s.paneId === paneId ? 'is-active' : ''} onClick={() => onPickSession(s.paneId)}>
@@ -350,7 +414,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         </nav>
       )}
 
-      {!showLinear && !session && view && (
+      {!awayFromSession && !session && view && (
         <div className="empty">
           <p>
             {view.tone === 'done'
@@ -376,7 +440,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         </div>
       )}
 
-      {!showLinear && session && (
+      {!awayFromSession && session && (
         <>
           <div
             className="conversation"
@@ -440,7 +504,23 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               </div>
             )}
           </div>
-          <footer className="composer">
+          <footer
+            className={`composer${dragging ? ' is-dragging' : ''}`}
+            onDragOver={(e) => {
+              if (blocked || !e.dataTransfer.types.includes('Files')) return
+              e.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+            }}
+            onDrop={(e) => {
+              setDragging(false)
+              if (blocked || !e.dataTransfer.files.length) return
+              e.preventDefault()
+              addFiles([...e.dataTransfer.files])
+            }}
+          >
             {error && <p className="error">{error}</p>}
             {boss && !blocked && noUserMessage && !draft && (
               <div className="starters">
@@ -451,13 +531,32 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                 ))}
               </div>
             )}
+            {attachments.length > 0 && (
+              <ul className="attachments" aria-label="Attached files">
+                {attachments.map((item) => (
+                  <li key={item.id} title={item.file.name}>
+                    {item.preview ? <img src={item.preview} alt="" /> : <span className="attachment-ext">{item.file.name.split('.').pop()?.slice(0, 4) || 'file'}</span>}
+                    <span className="attachment-name">{item.file.name}</span>
+                    <button className="ghost" onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.file.name}`}>
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <textarea
               ref={composer}
               value={draft}
-              rows={3}
+              rows={2}
               placeholder={blocked ? 'Answer the question above first' : session.status === 'working' ? 'Add a message while it works…' : boss ? 'Ask about the project…' : 'Message this session…'}
               disabled={blocked}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files]
+                if (!files.length) return
+                e.preventDefault()
+                addFiles(files)
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
@@ -468,6 +567,25 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               }}
             />
             <div className="composer-actions">
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  addFiles([...(e.target.files ?? [])])
+                  e.target.value = ''
+                }}
+              />
+              <button
+                className="ghost attach"
+                disabled={blocked}
+                onClick={() => picker.current?.click()}
+                title="Attach files. You can also paste a screenshot or drop files here."
+                aria-label="Attach files"
+              >
+                <PaperclipIcon />
+              </button>
               {modelLabel(session) && (
                 <span className="model-note" title="Model and effort of this session's latest reply">
                   {modelLabel(session)}
@@ -485,7 +603,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                   Interrupt
                 </button>
               )}
-              <button className="primary" disabled={busy || blocked || !draft.trim()} onClick={sendPrompt}>
+              <button className="primary" disabled={busy || blocked || !canSend} onClick={sendPrompt}>
                 Send
               </button>
             </div>

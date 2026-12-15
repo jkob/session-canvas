@@ -70,3 +70,9 @@ export function Avatar({ name, url }: { name: string; url: string | null }) {
   const initials = name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
   return url ? <img className="avatar" src={url} alt="" referrerPolicy="no-referrer" /> : <span className="avatar">{initials}</span>
 }
+
+export const PaperclipIcon = () => (
+  <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13.5 7.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5l5.6-5.6a2.1 2.1 0 013 3l-5.6 5.6a1.1 1.1 0 01-1.5-1.5l5-5" />
+  </svg>
+)

@@ -11,17 +11,34 @@ const STAGE_TEXT: Record<string, string> = {
   stale: 'New commits since it was tested: needs testing again',
   implementing: 'Sent back to the session to fix',
 }
+const TAB_TEXT: Record<string, string> = {
+  queued: 'Test queued',
+  verifying: 'Testing now',
+  verified: 'Passed',
+  'needs-you': 'Test needs you',
+  stale: 'Test is stale',
+  implementing: 'Test failed',
+}
 const MARK = { pass: '✓', fail: '✕', skipped: '–' }
+
+/** Where testing a ticket stands, or null when there is nothing to test or show. */
+export function testStage(view: TicketView): { stage: string | null; label: string; hasPr: boolean; stale: boolean } | null {
+  const { ticket, run } = view
+  const hasPr = ticket.prs.some(prIsOpen)
+  if (!hasPr && !run?.report) return null
+  const stale = testIsStale(run, openHeads(ticket.prs))
+  const stage = stale ? 'stale' : run && (run.stage !== 'implementing' || run.verdict) ? run.stage : null
+  return { stage, label: stage ? TAB_TEXT[stage] : 'Not tested', hasPr, stale }
+}
 
 /** Shows the result of testing a ticket by using it, and lets the user start or settle a test. */
 export function Verification({ view }: { view: TicketView }) {
   const { ticket, run } = view
   const [error, setError] = useState<string | null>(null)
-  const hasPr = ticket.prs.some(prIsOpen)
-  if (!hasPr && !run?.report) return null
+  const state = testStage(view)
+  if (!state) return null
+  const { stage, hasPr, stale } = state
   const act = (path: string) => api('POST', `/tickets/${ticket.id}/${path}`).then(() => setError(null), (err) => setError(err.message))
-  const stale = testIsStale(run, openHeads(ticket.prs))
-  const stage = stale ? 'stale' : run && (run.stage !== 'implementing' || run.verdict) ? run.stage : null
   const busy = stage === 'queued' || stage === 'verifying'
 
   return (
