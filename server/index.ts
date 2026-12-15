@@ -427,8 +427,7 @@ function saveAttachments(list: unknown): string[] {
   if (!Array.isArray(list) || list.some((item) => typeof item?.name !== 'string' || typeof item?.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(item.data))) {
     throw new HttpError(400, 'Attachments must be a list of { name, data } with base64 data')
   }
-  const decodedSize = (data: string) => (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
-  const tooBig = list.find((item) => decodedSize(item.data) > ATTACHMENT_MAX_MB * 1024 * 1024)
+  const tooBig = list.find((item) => Buffer.byteLength(item.data, 'base64') > ATTACHMENT_MAX_MB * 1024 * 1024)
   if (tooBig) throw new HttpError(413, `${tooBig.name} is larger than ${ATTACHMENT_MAX_MB} MB`)
   fs.mkdirSync(attachmentsDir, { recursive: true })
   pruneAttachments()
