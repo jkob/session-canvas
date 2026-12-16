@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { PullRequest } from '../../shared'
-import { hasSteward, prIsOpen, prSession, STEWARD_MIN_VERSION } from '../../shared'
+import { atPrompt, hasSteward, prIsOpen, prSession, STEWARD_MIN_VERSION } from '../../shared'
 import { api } from './api'
 import { GitHubIcon, MergeBadge } from './icons'
 import type { TicketView } from './status'
@@ -38,7 +38,7 @@ function Steward({ view, pr, onError }: { view: TicketView; pr: PullRequest; onE
   return (
     <button
       className={watched ? 'ghost steward' : 'steward'}
-      disabled={busy || !able || session.status === 'working' || session.status === 'blocked'}
+      disabled={busy || !able || !atPrompt(session)}
       onClick={start}
       title={
         !able

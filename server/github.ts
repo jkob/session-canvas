@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import type { MergeReadiness, RabbitReview, ReviewRequest } from '../shared.ts'
-import { RABBIT_MAX_ROUNDS, RABBIT_TEXT } from '../shared.ts'
+import { HUMAN_WAIT, RABBIT_MAX_ROUNDS, RABBIT_TEXT } from '../shared.ts'
 import { store } from './db.ts'
 
 const FAILED = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR'])
@@ -59,20 +59,20 @@ export function readRabbit(url: string, pr: any, now = Date.now()): RabbitReview
 function judge(pr: any, rabbit: RabbitReview | null): MergeReadiness {
   if (pr.state === 'MERGED') return { state: 'merged', reason: 'Merged' }
   if (pr.state === 'CLOSED') return { state: 'closed', reason: 'Closed without merging' }
-  if (pr.isDraft) return { state: 'blocked', reason: 'Draft' }
+  if (pr.isDraft) return { state: 'blocked', reason: HUMAN_WAIT.draft }
   const checks: any[] = pr.statusCheckRollup ?? []
   const failing = checks.filter((c) => FAILED.has(c.conclusion ?? c.state))
   if (failing.length) return { state: 'blocked', reason: `${failing.length} failing ${failing.length === 1 ? 'check' : 'checks'}` }
-  if (pr.reviewDecision === 'CHANGES_REQUESTED') return { state: 'blocked', reason: 'Changes requested' }
+  if (pr.reviewDecision === 'CHANGES_REQUESTED') return { state: 'blocked', reason: HUMAN_WAIT.changes }
   if (pr.mergeStateStatus === 'DIRTY') return { state: 'blocked', reason: 'Merge conflicts' }
   if (checks.some((c) => (c.status && c.status !== 'COMPLETED') || c.state === 'PENDING' || c.state === 'EXPECTED')) {
     return { state: 'pending', reason: 'Checks still running' }
   }
   if (rabbit && rabbit.verdict !== 'approved') return { state: ['waiting', 'skipped'].includes(rabbit.verdict) ? 'pending' : 'blocked', reason: RABBIT_TEXT[rabbit.verdict] }
-  if (pr.reviewDecision === 'REVIEW_REQUIRED') return { state: 'blocked', reason: 'Waiting for review' }
+  if (pr.reviewDecision === 'REVIEW_REQUIRED') return { state: 'blocked', reason: HUMAN_WAIT.review }
   if (pr.mergeStateStatus === 'CLEAN' || pr.mergeStateStatus === 'HAS_HOOKS') return { state: 'ready', reason: 'Ready to merge' }
   if (pr.mergeStateStatus === 'BEHIND') return { state: 'blocked', reason: 'Behind the base branch' }
-  if (pr.mergeStateStatus === 'BLOCKED') return { state: 'blocked', reason: 'Blocked by branch rules' }
+  if (pr.mergeStateStatus === 'BLOCKED') return { state: 'blocked', reason: HUMAN_WAIT.rules }
   return { state: 'pending', reason: 'GitHub is still working it out' }
 }
 
