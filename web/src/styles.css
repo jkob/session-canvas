@@ -227,6 +227,11 @@ pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 .composer-actions .attach { padding: 5px 6px; margin-left: -6px; }
 .composer-actions .attach .icon { width: 16px; height: 16px; }
 .composer.is-dragging::after { content: 'Drop to attach'; position: absolute; inset: 4px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; }
+.command-menu { position: absolute; left: 14px; right: 14px; bottom: calc(100% - 4px); z-index: 6; list-style: none; margin: 0; padding: 4px; max-height: min(320px, 45vh); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+.command-menu li { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer; min-width: 0; }
+.command-menu li.is-active { background: var(--surface-2); }
+.command-menu code { flex: none; font: 12.5px ui-monospace, Menlo, monospace; color: var(--accent); }
+.command-menu span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .attachments { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; overflow-x: auto; }
 .attachments li { flex: none; display: flex; align-items: center; gap: 6px; max-width: 200px; padding: 3px 2px 3px 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12px; }
 .attachments img, .attachment-ext { flex: none; width: 32px; height: 32px; border-radius: 5px; object-fit: cover; }
