@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Cruise, Edge, Lane, Person, Project, Run, SharedWallEntry, Ticket, WallEntry } from '../shared.ts'
+import type { Cruise, Edge, Lane, Person, Project, Run, SharedWallEntry, Ticket, WallEntry, Watch } from '../shared.ts'
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
@@ -100,7 +100,7 @@ db.exec(`
     primary key (projectId, milestoneId)
   );
 `)
-db.exec('create table if not exists sent_reviews (reviewId text primary key, sentAt integer not null)')
+db.exec('create table if not exists watches (url text primary key, terminalId text not null, startedAt integer not null)')
 db.exec('create table if not exists head_seen (url text primary key, sha text not null, at integer not null)')
 db.exec('pragma foreign_keys = on')
 
@@ -302,8 +302,9 @@ export const store = {
     }
   },
 
-  reviewSent: (reviewId: string) => all('select 1 from sent_reviews where reviewId = ?', reviewId).length > 0,
-  markReviewSent: (reviewId: string) => run('insert or ignore into sent_reviews (reviewId, sentAt) values (?,?)', reviewId, Date.now()),
+  watches: () => all<Watch>('select url, terminalId, startedAt from watches'),
+  setWatch: (url: string, terminalId: string) =>
+    run('insert into watches (url, terminalId, startedAt) values (?,?,?) on conflict(url) do update set terminalId = excluded.terminalId, startedAt = excluded.startedAt', url, terminalId, Date.now()),
   /** Returns when the canvas first saw this commit at the head of the pull request, recording now if it is new. */
   headSeenAt(url: string, sha: string, now: number): number {
     const seen = all<{ sha: string; at: number }>('select sha, at from head_seen where url = ?', url)[0]
