@@ -12,8 +12,9 @@ export interface Session {
   gitBranch: string | null
   model: string | null
   effort: string | null
-  /** The Claude Code version the session's process runs. */
+  /** The Claude Code version and process the session runs. */
   claudeVersion: string | null
+  claudePid: number | null
   updatedAt: number | null
   bossProjectId: number | null
   verifierTicketId: number | null
@@ -65,19 +66,30 @@ export interface RabbitReview {
   rounds: number
 }
 
-/** A /steward watch the user started on a pull request, in the session with this terminal. */
+/** A /steward watch the user started on a pull request, in this Claude process and conversation. */
 export interface Watch {
   url: string
   terminalId: string
+  claudePid: number | null
+  sessionId: string | null
   startedAt: number
 }
 
 export const STEWARD_MIN_VERSION = '2.1.330'
+export const STEWARD_WATCH_MS = 7 * 24 * 60 * 60 * 1000
+
+/** The session that works on a pull request: the one on its branch, or the ticket's only session. */
+export const prSession = (own: Session[], headBranch: string | undefined) =>
+  own.find((s) => s.gitBranch && s.gitBranch === headBranch) ?? (own.length === 1 ? own[0] : undefined)
+
+/** True while a /steward watch still runs: same Claude process and conversation (a restart or /clear ends it), and younger than the seven days /steward watches for. */
+export const watchRuns = (watch: Watch, session: Session, now = Date.now()) =>
+  watch.terminalId === session.terminalId && watch.claudePid === session.claudePid && watch.sessionId === session.sessionId && now - watch.startedAt < STEWARD_WATCH_MS
 
 /** True when a Claude Code version has /steward. */
 export function hasSteward(version: string | null): boolean {
   if (!version) return false
-  const [a, b] = [version, STEWARD_MIN_VERSION].map((v) => v.split('.').map(Number))
+  const [a, b] = [version, STEWARD_MIN_VERSION].map((v) => v.split('.').map((part) => parseInt(part, 10)))
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   return true
 }

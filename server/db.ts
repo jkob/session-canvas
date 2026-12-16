@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Cruise, Edge, Lane, Person, Project, Run, SharedWallEntry, Ticket, WallEntry, Watch } from '../shared.ts'
+import type { Cruise, Edge, Lane, Person, Project, Run, Session, SharedWallEntry, Ticket, WallEntry, Watch } from '../shared.ts'
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
@@ -100,7 +100,7 @@ db.exec(`
     primary key (projectId, milestoneId)
   );
 `)
-db.exec('create table if not exists watches (url text primary key, terminalId text not null, startedAt integer not null)')
+db.exec('create table if not exists watches (url text primary key, terminalId text not null, claudePid integer, sessionId text, startedAt integer not null)')
 db.exec('create table if not exists head_seen (url text primary key, sha text not null, at integer not null)')
 db.exec('pragma foreign_keys = on')
 
@@ -109,6 +109,9 @@ if (!ticketColumns.includes('milestoneId')) db.exec('alter table tickets add col
 const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>).map((c) => c.name)
 if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
+const watchColumns = (db.prepare('pragma table_info(watches)').all() as Array<{ name: string }>).map((c) => c.name)
+if (!watchColumns.includes('claudePid')) db.exec('alter table watches add column claudePid integer')
+if (!watchColumns.includes('sessionId')) db.exec('alter table watches add column sessionId text')
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 if (!(db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).some((c) => c.name === 'onlyMine')) db.exec('alter table projects add column onlyMine integer not null default 0')
 const wallColumns = (db.prepare('pragma table_info(wall)').all() as Array<{ name: string }>).map((c) => c.name)
@@ -302,9 +305,12 @@ export const store = {
     }
   },
 
-  watches: () => all<Watch>('select url, terminalId, startedAt from watches'),
-  setWatch: (url: string, terminalId: string) =>
-    run('insert into watches (url, terminalId, startedAt) values (?,?,?) on conflict(url) do update set terminalId = excluded.terminalId, startedAt = excluded.startedAt', url, terminalId, Date.now()),
+  watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt from watches'),
+  /** Records a watch; a session runs one watch at a time, so it replaces any other watch in the same terminal. */
+  setWatch(url: string, session: Pick<Session, 'terminalId' | 'claudePid' | 'sessionId'>) {
+    run('delete from watches where terminalId = ? or url = ?', session.terminalId, url)
+    run('insert into watches (url, terminalId, claudePid, sessionId, startedAt) values (?,?,?,?,?)', url, session.terminalId, session.claudePid, session.sessionId, Date.now())
+  },
   /** Returns when the canvas first saw this commit at the head of the pull request, recording now if it is new. */
   headSeenAt(url: string, sha: string, now: number): number {
     const seen = all<{ sha: string; at: number }>('select sha, at from head_seen where url = ?', url)[0]
