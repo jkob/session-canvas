@@ -124,6 +124,18 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
     .sort((a, b) => urgency(a) - urgency(b) || byUrgency(a.session, b.session))
   const others = [...otherSessions].sort(byUrgency)
   const othersWaiting = others.filter(needsAttention).length
+  const [othersOpen, setOthersOpen] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const startOther = () => {
+    setStarting(true)
+    api<{ paneId: string }>('POST', '/sessions')
+      .then(({ paneId }) => {
+        setOthersOpen(true)
+        onOpen(null, paneId)
+      })
+      .catch(onError)
+      .finally(() => setStarting(false))
+  }
   return (
     <section className="other session-panel">
       <h3>Project bosses</h3>
@@ -171,7 +183,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
       {!ticketSessions.length && <p className="hint">None yet. Start one from a ticket.</p>}
 
       {otherSessions.length > 0 && (
-        <details className="other-sessions">
+        <details className="other-sessions" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
           <summary>
             Other sessions ({others.length}){othersWaiting > 0 && <b> · {othersWaiting} need you</b>}
           </summary>
@@ -188,6 +200,9 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
           ))}
         </details>
       )}
+      <button className="ghost new-session" disabled={starting} onClick={startOther} title="Start Claude in a new herdr pane, not tied to any ticket or project">
+        {starting ? 'Starting…' : '+ New session'}
+      </button>
     </section>
   )
 }
