@@ -154,6 +154,7 @@ async function describe(agent: HerdrAgent): Promise<Session> {
     model: null,
     effort: null,
     claudeVersion: null,
+    claudePid: null,
     updatedAt: null,
     bossProjectId: null,
     verifierTicketId: null,
@@ -161,6 +162,7 @@ async function describe(agent: HerdrAgent): Promise<Session> {
   try {
     const pid = await claudePid(agent)
     if (!pid) return session
+    session.claudePid = pid
     const file = path.join(config.claudeDir, 'sessions', `${pid}.json`)
     const info = JSON.parse(fs.readFileSync(file, 'utf8'))
     session.sessionId = info.sessionId
