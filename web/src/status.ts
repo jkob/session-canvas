@@ -41,14 +41,16 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   // /steward starts only when the user types it, so a pull request whose session watches nothing waits for them.
   for (const pr of open) {
     const session = prSession(own, pr.merge?.headBranch)
-    if (view.watchedPrs.includes(pr.url) || (session && view.watchingTerminals.includes(session.terminalId))) continue
+    if (pr.merge?.state === 'ready' || view.watchedPrs.includes(pr.url) || (session && view.watchingTerminals.includes(session.terminalId))) continue
     const text = !session ? "No session is open on the pull request's branch" : hasSteward(session.claudeVersion) ? 'Start /steward on the pull request' : 'Restart the session to use /steward'
     return { text, tone: 'needs-you', paneId: null }
   }
   // /steward does not ask CodeRabbit for a review it skipped or never gave, so those come back to the user.
   if (rabbit && ['skipped', 'stalled', 'shortcut', 'limit'].includes(rabbit.verdict)) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
+  // Once CodeRabbit is done, what is left (a draft, a human review, branch rules) is the user's, so the session's own state shows.
+  if (!rabbit) return null
   // A watch ends a turn on every check it makes, so a finished turn under a watch is not one for the user; questions come as prompts.
-  return { text: rabbit ? `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}` : '/steward is watching the pull request', tone: 'working', paneId: null }
+  return { text: `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}`, tone: 'working', paneId: null }
 }
 
 /** The open pull requests of a ticket that a /steward watch still runs on. */
@@ -81,7 +83,8 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
     const watched = watchedPrs(ticket, own, watches)
-    const watching = own.filter((s) => watches.some((w) => watchRuns(w, s))).map((s) => s.terminalId)
+    // A watch on a pull request that has merged or closed has ended, so it no longer covers the session.
+    const watching = own.filter((s) => watches.some((w) => watched.includes(w.url) && watchRuns(w, s))).map((s) => s.terminalId)
     const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched, watchingTerminals: watching })
     const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
