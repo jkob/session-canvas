@@ -1,5 +1,5 @@
 import type { Edge, Person, Run, Session, Ticket, Watch } from '../../shared'
-import { hasSteward, prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner } from '../../shared'
+import { hasSteward, prIsOpen, prSession, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner, watchRuns } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -35,20 +35,23 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   const rabbit = open.map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
   if (!open.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
   if (!own.length) return rabbit?.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
-  // /steward starts only when the user types it, so an unwatched pull request waits for them.
-  if (open.some((pr) => !view.watchedPrs.includes(pr.url))) {
-    const text = own.some((s) => hasSteward(s.claudeVersion)) ? 'Start /steward on the pull request' : 'Restart the session to use /steward'
-    return { text, tone: 'needs-you', paneId: null }
-  }
   if (open.every((pr) => pr.merge?.state === 'ready')) return null
-  if (rabbit && (rabbit.verdict === 'shortcut' || rabbit.verdict === 'limit')) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
+  // /steward starts only when the user types it, so an unwatched pull request waits for them.
+  const unwatched = open.find((pr) => !view.watchedPrs.includes(pr.url))
+  if (unwatched) {
+    const able = hasSteward(prSession(own, unwatched.merge?.headBranch)?.claudeVersion ?? null)
+    return { text: able ? 'Start /steward on the pull request' : 'Restart the session to use /steward', tone: 'needs-you', paneId: null }
+  }
+  // /steward does not ask CodeRabbit for a review it skipped or never gave, so those come back to the user.
+  if (rabbit && ['skipped', 'stalled', 'shortcut', 'limit'].includes(rabbit.verdict)) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
+  // A turn /steward ended and the user has not read yet shows as the session's own "finished".
+  if (own.some((s) => s.status === 'done')) return null
   return { text: rabbit ? `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}` : '/steward is watching the pull request', tone: 'working', paneId: null }
 }
 
-/** The open pull requests of a ticket that a /steward watch runs on, counting only watches whose session is still open. */
+/** The open pull requests of a ticket that a /steward watch still runs on. */
 export function watchedPrs(ticket: Ticket, own: Session[], watches: Watch[]): string[] {
-  const terminals = new Set(own.map((s) => s.terminalId))
-  return ticket.prs.filter((pr) => prIsOpen(pr) && watches.some((w) => w.url === pr.url && terminals.has(w.terminalId))).map((pr) => pr.url)
+  return ticket.prs.filter((pr) => prIsOpen(pr) && watches.some((w) => w.url === pr.url && own.some((s) => watchRuns(w, s)))).map((pr) => pr.url)
 }
 
 const closed = ticketClosed
