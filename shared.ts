@@ -78,6 +78,9 @@ export interface Watch {
 export const STEWARD_MIN_VERSION = '2.1.330'
 export const STEWARD_WATCH_MS = 7 * 24 * 60 * 60 * 1000
 
+/** True when a session sits at Claude's prompt, so a typed command lands there. */
+export const atPrompt = (session: Session) => session.status === 'idle' || session.status === 'done'
+
 /** The session that works on a pull request: the one on its branch, or the ticket's only session. */
 export const prSession = (own: Session[], headBranch: string | undefined) =>
   own.find((s) => s.gitBranch && s.gitBranch === headBranch) ?? (own.length === 1 ? own[0] : undefined)
@@ -97,6 +100,15 @@ export function hasSteward(version: string | null): boolean {
 }
 
 export const RABBIT_MAX_ROUNDS = 8
+
+/** Why a pull request waits on a person, which /steward cannot clear. */
+export const HUMAN_WAIT = {
+  draft: 'Draft',
+  changes: 'Changes requested',
+  review: 'Waiting for review',
+  rules: 'Blocked by branch rules',
+}
+export const HUMAN_WAITS: string[] = Object.values(HUMAN_WAIT)
 
 export const RABBIT_TEXT: Record<RabbitReview['verdict'], string> = {
   approved: 'CodeRabbit approved',
