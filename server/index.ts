@@ -11,6 +11,7 @@ import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsD
 import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
+import { slashCommands } from './commands.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
@@ -688,6 +689,10 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       }
       await herdr('agent.send_keys', { target: requirePane(id), keys: body.keys })
       return { ok: true }
+    case 'GET sessions/:id/commands': {
+      const session = sessions.find((item) => item.paneId === requirePane(id))!
+      return { commands: slashCommands(session.sessionId, session.cwd) }
+    }
     case 'GET sessions/:id/screen': {
       const { read } = await herdr('agent.read', { target: requirePane(id), source: 'visible', lines: 60 })
       return { text: read.text }

@@ -13,6 +13,7 @@ import { testStage, Verification } from './Verification'
 import { sessionTone, type TicketView } from './status'
 import { ToolCall } from './ToolCall'
 import { isShortcut } from './keys'
+import { useCommandMenu } from './CommandMenu'
 
 interface Props {
   view: TicketView | null
@@ -163,6 +164,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const options = blocked ? screenOptions(screen) : []
   const screenBox = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const commandMenu = useCommandMenu(paneId, draft, setDraft)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -558,6 +560,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                 ))}
               </div>
             )}
+            {commandMenu.menu}
             {attachments.length > 0 && (
               <ul className="attachments" aria-label="Attached files">
                 {attachments.map((item) => (
@@ -589,6 +592,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
                 addFiles(files)
               }}
               onKeyDown={(e) => {
+                if (commandMenu.onKeyDown(e)) return
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   sendPrompt()
