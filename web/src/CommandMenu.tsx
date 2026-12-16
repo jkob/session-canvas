@@ -4,9 +4,10 @@ import { api } from './api'
 
 const rank = (command: SlashCommand, query: string) => {
   const short = command.name.split(':').pop()!
-  if (short.startsWith(query)) return 0
-  if (command.name.startsWith(query)) return 1
-  return command.name.includes(query) ? 2 : -1
+  if (command.name === query || short === query) return 0
+  if (short.startsWith(query)) return 1
+  if (command.name.startsWith(query)) return 2
+  return command.name.includes(query) ? 3 : -1
 }
 
 /** Suggests the session's slash commands while the message is a lone "/word", and picks one with the arrow keys and Enter or Tab. */
@@ -20,9 +21,10 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
   useEffect(() => {
     if (query === null) setDismissed(false)
   }, [query])
-  useEffect(() => setActive(0), [query])
+  useEffect(() => setActive(0), [query, paneId])
+  // Fetched again for every new "/": a fresh session's skills, a /clear or a new plugin change the list.
   useEffect(() => {
-    if (!paneId || query === null || commands?.paneId === paneId) return
+    if (!paneId || query === null) return
     let live = true
     api<{ commands: SlashCommand[] }>('GET', `/sessions/${encodeURIComponent(paneId)}/commands`)
       .then((r) => live && setCommands({ paneId, list: r.commands }))
@@ -30,22 +32,23 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
     return () => {
       live = false
     }
-  }, [paneId, query === null, commands?.paneId])
+  }, [paneId, query === null])
 
   const items = useMemo(() => {
     if (query === null || commands?.paneId !== paneId) return []
     return commands.list
       .map((command) => ({ command, score: rank(command, query) }))
       .filter((item) => item.score >= 0)
-      .sort((a, b) => a.score - b.score || Number(b.command.builtIn) - Number(a.command.builtIn) || a.command.name.localeCompare(b.command.name))
+      .sort((a, b) => a.score - b.score || Number(b.command.builtIn) - Number(a.command.builtIn) || a.command.name.length - b.command.name.length || a.command.name.localeCompare(b.command.name))
       .map((item) => item.command)
   }, [commands, paneId, query])
   const open = query !== null && !dismissed && items.length > 0
+  const current = Math.min(active, items.length - 1)
 
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
-    list.current?.children[active]?.scrollIntoView({ block: 'nearest' })
-  }, [active, open])
+    list.current?.children[current]?.scrollIntoView({ block: 'nearest' })
+  }, [current, open])
 
   const pick = (command: SlashCommand) => setDraft(`/${command.name} `)
 
@@ -55,8 +58,10 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const step = event.key === 'ArrowDown' ? 1 : -1
       setActive((index) => (index + step + items.length) % items.length)
+    } else if (event.key === 'Enter' && items.some((command) => command.name === query)) {
+      return false
     } else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-      pick(items[active])
+      pick(items[current])
     } else if (event.key === 'Escape') {
       setDismissed(true)
     } else {
@@ -72,8 +77,8 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
         <li
           key={command.name}
           role="option"
-          aria-selected={index === active}
-          className={index === active ? 'is-active' : ''}
+          aria-selected={index === current}
+          className={index === current ? 'is-active' : ''}
           onMouseDown={(e) => e.preventDefault()}
           onMouseEnter={() => setActive(index)}
           onClick={() => pick(command)}
