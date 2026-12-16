@@ -6,7 +6,7 @@ import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
 import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION } from '../shared.ts'
-import { config, expand, projectRepo } from './config.ts'
+import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
 import { mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
@@ -409,6 +409,19 @@ async function startBoss(projectId: number, scoping = false) {
   return { paneId: created.root_pane.pane_id, resumed: resume.length > 0 }
 }
 
+/** Starts a plain Claude session that belongs to no ticket or project. */
+async function startOtherSession() {
+  const folder = otherSessionFolder()
+  if (!fs.existsSync(folder)) throw new HttpError(400, `Folder does not exist: ${folder}. Set OTHER_SESSION_DIR in .env.`)
+  const created = await herdr('workspace.create', { cwd: folder, label: 'Other session', focus: false })
+  await herdr('pane.send_input', {
+    pane_id: created.root_pane.pane_id,
+    text: claudeCommandLine({ env: [], command: config.claudeCmd, args: [] }, config.dataDir),
+    keys: ['enter'],
+  })
+  return { paneId: created.root_pane.pane_id, path: folder }
+}
+
 const ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60 * 1000
 const attachmentsDir = path.join(config.dataDir, 'attachments')
 
@@ -657,6 +670,11 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     }
     case 'POST tickets/:id/start': {
       const started = await startTicketSession(Number(id), body.implement !== false, config.startPrompt, body.takeOver === true)
+      pollSessions()
+      return started
+    }
+    case 'POST sessions': {
+      const started = await startOtherSession()
       pollSessions()
       return started
     }
