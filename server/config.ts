@@ -11,6 +11,7 @@ export const config = {
   claudeDir: expand(process.env.CLAUDE_CONFIG_DIR ?? '~/.claude'),
   terminalApp: process.env.TERMINAL_APP || null,
   defaultRepo: process.env.DEFAULT_REPO ?? '',
+  otherSessionDir: process.env.OTHER_SESSION_DIR ?? '',
   claudeCmd: process.env.CLAUDE_CMD ?? 'claude',
   startPrompt:
     process.env.START_PROMPT ??
@@ -33,6 +34,12 @@ export const config = {
 export function projectRepo(repoPath: string | null): string | null {
   const folder = repoPath ?? config.defaultRepo
   return folder ? expand(folder) : null
+}
+
+/** Returns the folder a session outside any ticket starts in: OTHER_SESSION_DIR, else the folder that holds DEFAULT_REPO, else home. */
+export function otherSessionFolder(): string {
+  if (config.otherSessionDir) return expand(config.otherSessionDir)
+  return config.defaultRepo ? path.dirname(expand(config.defaultRepo)) : os.homedir()
 }
 
 export { expand }
