@@ -15,6 +15,8 @@ export interface TicketView {
   theirs: boolean
   /** Open pull requests a /steward watch runs on, in a session that is still open. */
   watchedPrs: string[]
+  /** Terminals of the ticket's sessions that run a /steward watch; a session runs one at a time. */
+  watchingTerminals: string[]
 }
 
 export interface ChildStatus {
@@ -24,7 +26,7 @@ export interface ChildStatus {
 }
 
 /** Returns what a ticket's test session or its pull requests' /steward watch is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
-export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs'>): ChildStatus | null {
+export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs' | 'watchingTerminals'>): ChildStatus | null {
   if (closed(view.ticket)) return null
   const tester = view.sessions.find((s) => s.verifierTicketId !== null)
   if (tester?.status === 'blocked') return { text: 'Test is asking you', tone: 'needs-you', paneId: tester.paneId }
@@ -36,16 +38,16 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   if (!open.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
   if (!own.length) return rabbit?.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
   if (open.every((pr) => pr.merge?.state === 'ready')) return null
-  // /steward starts only when the user types it, so an unwatched pull request waits for them.
-  const unwatched = open.find((pr) => !view.watchedPrs.includes(pr.url))
-  if (unwatched) {
-    const able = hasSteward(prSession(own, unwatched.merge?.headBranch)?.claudeVersion ?? null)
-    return { text: able ? 'Start /steward on the pull request' : 'Restart the session to use /steward', tone: 'needs-you', paneId: null }
+  // /steward starts only when the user types it, so a pull request whose session watches nothing waits for them.
+  for (const pr of open) {
+    const session = prSession(own, pr.merge?.headBranch)
+    if (view.watchedPrs.includes(pr.url) || (session && view.watchingTerminals.includes(session.terminalId))) continue
+    const text = !session ? "No session is open on the pull request's branch" : hasSteward(session.claudeVersion) ? 'Start /steward on the pull request' : 'Restart the session to use /steward'
+    return { text, tone: 'needs-you', paneId: null }
   }
   // /steward does not ask CodeRabbit for a review it skipped or never gave, so those come back to the user.
   if (rabbit && ['skipped', 'stalled', 'shortcut', 'limit'].includes(rabbit.verdict)) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
-  // A turn /steward ended and the user has not read yet shows as the session's own "finished".
-  if (own.some((s) => s.status === 'done')) return null
+  // A watch ends a turn on every check it makes, so a finished turn under a watch is not one for the user; questions come as prompts.
   return { text: rabbit ? `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}` : '/steward is watching the pull request', tone: 'working', paneId: null }
 }
 
@@ -79,7 +81,8 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
     const watched = watchedPrs(ticket, own, watches)
-    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched })
+    const watching = own.filter((s) => watches.some((w) => watchRuns(w, s))).map((s) => s.terminalId)
+    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched, watchingTerminals: watching })
     const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
     const working = own.find((s) => s.status === 'working')
@@ -97,6 +100,6 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     }
     else [tone, label] = ['ready', others ? `Assigned to ${ticket.assignee}` : 'No session']
     const theirs = others && !own.length
-    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched }
+    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched, watchingTerminals: watching }
   })
 }
