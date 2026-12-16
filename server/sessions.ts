@@ -86,12 +86,15 @@ async function windowsClaudePid(agent: HerdrAgent): Promise<number | null> {
   return pid
 }
 
+/** The folder Claude Code keeps a working directory's transcripts in. */
+export const projectDir = (cwd: string) => path.join(config.claudeDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+
 /** Returns the transcript file for a session, or null when it has not been written yet. */
 export function transcriptPath(sessionId: string, cwd?: string): string | null {
   const known = transcriptPaths.get(sessionId)
   if (known) return known
   const root = path.join(config.claudeDir, 'projects')
-  const candidates = cwd ? [cwd.replace(/[^a-zA-Z0-9]/g, '-')] : []
+  const candidates = cwd ? [path.basename(projectDir(cwd))] : []
   let found = candidates.map((dir) => path.join(root, dir, `${sessionId}.jsonl`)).find(fs.existsSync)
   if (!found) {
     const dirs = fs.existsSync(root) ? fs.readdirSync(root) : []
