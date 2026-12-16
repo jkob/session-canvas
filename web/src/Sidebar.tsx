@@ -164,7 +164,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const options = blocked ? screenOptions(screen) : []
   const screenBox = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
-  const commandMenu = useCommandMenu(paneId, draft, setDraft)
+  const commandMenu = useCommandMenu(paneId, draft, setDraft, !blocked)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
