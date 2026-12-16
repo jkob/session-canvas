@@ -3,15 +3,16 @@ import type { SlashCommand } from '../../shared'
 import { api } from './api'
 
 const rank = (command: SlashCommand, query: string) => {
-  const short = command.name.split(':').pop()!
-  if (command.name === query || short === query) return 0
+  const name = command.name.toLowerCase()
+  const short = name.split(':').pop()!
+  if (name === query || short === query) return 0
   if (short.startsWith(query)) return 1
-  if (command.name.startsWith(query)) return 2
-  return command.name.includes(query) ? 3 : -1
+  if (name.startsWith(query)) return 2
+  return name.includes(query) ? 3 : -1
 }
 
 /** Suggests the session's slash commands while the message is a lone "/word", and picks one with the arrow keys and Enter or Tab. */
-export function useCommandMenu(paneId: string | null, draft: string, setDraft: (text: string) => void) {
+export function useCommandMenu(paneId: string | null, draft: string, setDraft: (text: string) => void, enabled: boolean) {
   const [commands, setCommands] = useState<{ paneId: string; list: SlashCommand[] } | null>(null)
   const [active, setActive] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -42,7 +43,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
       .sort((a, b) => a.score - b.score || Number(b.command.builtIn) - Number(a.command.builtIn) || a.command.name.length - b.command.name.length || a.command.name.localeCompare(b.command.name))
       .map((item) => item.command)
   }, [commands, paneId, query])
-  const open = query !== null && !dismissed && items.length > 0
+  const open = enabled && query !== null && !dismissed && items.length > 0
   const current = Math.min(active, items.length - 1)
 
   const list = useRef<HTMLUListElement>(null)
@@ -58,7 +59,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const step = event.key === 'ArrowDown' ? 1 : -1
       setActive((index) => (index + step + items.length) % items.length)
-    } else if (event.key === 'Enter' && items.some((command) => command.name === query)) {
+    } else if (event.key === 'Enter' && items[current].name.toLowerCase() === query) {
       return false
     } else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
       pick(items[current])
@@ -80,7 +81,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
           aria-selected={index === current}
           className={index === current ? 'is-active' : ''}
           onMouseDown={(e) => e.preventDefault()}
-          onMouseEnter={() => setActive(index)}
+          onMouseMove={() => index !== current && setActive(index)}
           onClick={() => pick(command)}
         >
           <code>/{command.name}</code>

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { SlashCommand } from '../shared.ts'
 import { projectDir, transcriptPath } from './sessions.ts'
+import { readLinesFrom } from './transcript.ts'
 
 // Claude Code's own commands are not in the skill listing.
 const BUILT_IN: SlashCommand[] = [
@@ -42,25 +43,16 @@ function applyListing(skills: Map<string, string> | null, listing: { names: stri
 function listedSkills(file: string): SlashCommand[] | null {
   let state = parsed.get(file) ?? { offset: 0, skills: null }
   try {
-    const size = fs.statSync(file).size
-    if (size < state.offset) state = { offset: 0, skills: null }
-    if (size > state.offset) {
-      const fd = fs.openSync(file, 'r')
-      const buffer = Buffer.alloc(size - state.offset)
-      fs.readSync(fd, buffer, 0, buffer.length, state.offset)
-      fs.closeSync(fd)
-      const lastNewline = buffer.lastIndexOf(0x0a)
-      if (lastNewline >= 0) {
-        for (const line of buffer.subarray(0, lastNewline).toString('utf8').split('\n')) {
-          if (!line.includes('"skill_listing"')) continue
-          try {
-            const listing = JSON.parse(line).attachment
-            if (listing?.type === 'skill_listing' && Array.isArray(listing.names)) state.skills = applyListing(state.skills, listing)
-          } catch {}
-        }
-        state = { offset: state.offset + lastNewline + 1, skills: state.skills }
-      }
+    const read = readLinesFrom(file, state.offset)
+    let skills = read.offset < state.offset ? null : state.skills
+    for (const line of read.lines) {
+      if (!line.includes('"skill_listing"')) continue
+      try {
+        const listing = JSON.parse(line).attachment
+        if (listing?.type === 'skill_listing' && Array.isArray(listing.names)) skills = applyListing(skills, listing)
+      } catch {}
     }
+    state = { offset: read.offset, skills }
   } catch {
     return null
   }
@@ -75,7 +67,14 @@ function siblingSkills(dir: string): SlashCommand[] | null {
     files = fs
       .readdirSync(dir)
       .filter((name) => name.endsWith('.jsonl'))
-      .map((name) => ({ file: path.join(dir, name), at: fs.statSync(path.join(dir, name)).mtimeMs }))
+      .map((name) => {
+        const file = path.join(dir, name)
+        try {
+          return { file, at: fs.statSync(file).mtimeMs }
+        } catch {
+          return { file, at: -1 }
+        }
+      })
   } catch {
     return null
   }

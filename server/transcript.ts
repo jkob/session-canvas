@@ -74,16 +74,21 @@ export function parseLine(line: string): TranscriptItem[] {
   return items
 }
 
-/** Reads complete transcript lines from an offset and returns the items and the new offset. */
-export function readFrom(file: string, offset: number): { items: TranscriptItem[]; offset: number } {
+/** Reads the complete lines written after an offset and returns them with the new offset; a file that shrank starts over at 0. */
+export function readLinesFrom(file: string, offset: number): { lines: string[]; offset: number } {
   const size = fs.statSync(file).size
-  if (size <= offset) return { items: [], offset: size < offset ? 0 : offset }
+  if (size <= offset) return { lines: [], offset: size < offset ? 0 : offset }
   const buffer = Buffer.alloc(size - offset)
   const fd = fs.openSync(file, 'r')
   fs.readSync(fd, buffer, 0, buffer.length, offset)
   fs.closeSync(fd)
   const end = buffer.lastIndexOf(10)
-  if (end < 0) return { items: [], offset }
-  const lines = buffer.subarray(0, end).toString('utf8').split('\n')
-  return { items: lines.flatMap(parseLine), offset: offset + end + 1 }
+  if (end < 0) return { lines: [], offset }
+  return { lines: buffer.subarray(0, end).toString('utf8').split('\n'), offset: offset + end + 1 }
+}
+
+/** Reads complete transcript lines from an offset and returns the items and the new offset. */
+export function readFrom(file: string, offset: number): { items: TranscriptItem[]; offset: number } {
+  const { lines, offset: next } = readLinesFrom(file, offset)
+  return { items: lines.flatMap(parseLine), offset: next }
 }
