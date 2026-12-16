@@ -1,5 +1,5 @@
 import type { Edge, Person, Run, Session, Ticket, Watch } from '../../shared'
-import { hasSteward, prIsOpen, prSession, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner, watchRuns } from '../../shared'
+import { hasSteward, HUMAN_WAITS, prIsOpen, prSession, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner, watchRuns } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -47,10 +47,11 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   }
   // /steward does not ask CodeRabbit for a review it skipped or never gave, so those come back to the user.
   if (rabbit && ['skipped', 'stalled', 'shortcut', 'limit'].includes(rabbit.verdict)) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
-  // Once CodeRabbit is done, what is left (a draft, a human review, branch rules) is the user's, so the session's own state shows.
-  if (!rabbit) return null
+  // A draft, a human review or branch rules are the user's: /steward cannot clear them, so the session's own state shows.
+  if (!rabbit && open.some((pr) => pr.merge && HUMAN_WAITS.includes(pr.merge.reason))) return null
   // A watch ends a turn on every check it makes, so a finished turn under a watch is not one for the user; questions come as prompts.
-  return { text: `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}`, tone: 'working', paneId: null }
+  const reason = rabbit ? RABBIT_TEXT[rabbit.verdict] : open.map((pr) => pr.merge?.reason).find(Boolean)
+  return { text: reason ? `/steward is watching · ${reason}` : '/steward is watching the pull request', tone: 'working', paneId: null }
 }
 
 /** The open pull requests of a ticket that a /steward watch still runs on. */
