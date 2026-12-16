@@ -1,5 +1,5 @@
-import type { Edge, Person, Run, Session, Ticket } from '../../shared'
-import { prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner } from '../../shared'
+import type { Edge, Person, Run, Session, Ticket, Watch } from '../../shared'
+import { hasSteward, prIsOpen, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -13,6 +13,8 @@ export interface TicketView {
   child: ChildStatus | null
   /** True when someone else has the ticket and none of the user's sessions work on it. */
   theirs: boolean
+  /** Open pull requests a /steward watch runs on, in a session that is still open. */
+  watchedPrs: string[]
 }
 
 export interface ChildStatus {
@@ -21,22 +23,32 @@ export interface ChildStatus {
   paneId: string | null
 }
 
-/** Returns what a ticket's test session or CodeRabbit is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
-export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'>): ChildStatus | null {
+/** Returns what a ticket's test session or its pull requests' /steward watch is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
+export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs'>): ChildStatus | null {
   if (closed(view.ticket)) return null
   const tester = view.sessions.find((s) => s.verifierTicketId !== null)
   if (tester?.status === 'blocked') return { text: 'Test is asking you', tone: 'needs-you', paneId: tester.paneId }
   if (view.run?.stage === 'needs-you') return { text: 'Testing needs you', tone: 'needs-you', paneId: null }
   if (tester?.status === 'working') return { text: 'Testing', tone: 'working', paneId: null }
   const own = view.sessions.filter((s) => s.verifierTicketId === null)
-  const rabbit = view.ticket.prs.filter(prIsOpen).map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
-  if (!rabbit || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
-  if (!own.length) return rabbit.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
-  // A review the session was given and ended its turn on is one it left for the user.
-  const passed = rabbit.verdict === 'changes' || rabbit.verdict === 'skipped'
-  if (passed && rabbit.sent) return { text: "CodeRabbit's review needs you", tone: 'needs-you', paneId: null }
-  const waiting = passed || rabbit.verdict === 'waiting'
-  return { text: RABBIT_TEXT[rabbit.verdict], tone: waiting ? 'working' : 'needs-you', paneId: null }
+  const open = view.ticket.prs.filter(prIsOpen)
+  const rabbit = open.map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
+  if (!open.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
+  if (!own.length) return rabbit?.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
+  // /steward starts only when the user types it, so an unwatched pull request waits for them.
+  if (open.some((pr) => !view.watchedPrs.includes(pr.url))) {
+    const text = own.some((s) => hasSteward(s.claudeVersion)) ? 'Start /steward on the pull request' : 'Restart the session to use /steward'
+    return { text, tone: 'needs-you', paneId: null }
+  }
+  if (open.every((pr) => pr.merge?.state === 'ready')) return null
+  if (rabbit && (rabbit.verdict === 'shortcut' || rabbit.verdict === 'limit')) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
+  return { text: rabbit ? `/steward is watching · ${RABBIT_TEXT[rabbit.verdict]}` : '/steward is watching the pull request', tone: 'working', paneId: null }
+}
+
+/** The open pull requests of a ticket that a /steward watch runs on, counting only watches whose session is still open. */
+export function watchedPrs(ticket: Ticket, own: Session[], watches: Watch[]): string[] {
+  const terminals = new Set(own.map((s) => s.terminalId))
+  return ticket.prs.filter((pr) => prIsOpen(pr) && watches.some((w) => w.url === pr.url && terminals.has(w.terminalId))).map((pr) => pr.url)
 }
 
 const closed = ticketClosed
@@ -49,7 +61,7 @@ export function sessionTone(session: Session): { tone: Tone; label: string } {
 }
 
 /** Works out what each ticket should show from its sessions, Linear state and blockers. */
-export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[], runs: Run[] = [], me: Person | null = null): TicketView[] {
+export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[], runs: Run[] = [], me: Person | null = null, watches: Watch[] = []): TicketView[] {
   const byIdentifier = new Map(tickets.map((t) => [t.identifier, t]))
   return tickets.map((ticket) => {
     const mine = sessions.filter((session) => sessionMatchesTicket(session, ticket))
@@ -63,7 +75,8 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     const run = runs.find((r) => r.ticketId === ticket.id) ?? null
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
-    const child = childStatus({ ticket, sessions: mine, run })
+    const watched = watchedPrs(ticket, own, watches)
+    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched })
     const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
     const working = own.find((s) => s.status === 'working')
@@ -81,6 +94,6 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     }
     else [tone, label] = ['ready', others ? `Assigned to ${ticket.assignee}` : 'No session']
     const theirs = others && !own.length
-    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs }
+    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched }
   })
 }

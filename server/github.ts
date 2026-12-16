@@ -40,26 +40,20 @@ export function readRabbit(url: string, pr: any, now = Date.now()): RabbitReview
     // A command posted since CodeRabbit's previous review is what made it approve, so the approval does not count.
     const since = at(reviews.at(-2)?.submittedAt)
     const forced = comments.some((c) => !byRabbit(c) && COMMAND.test(c.body ?? '') && at(c.createdAt) > since && at(c.createdAt) <= at(last.submittedAt))
-    return { verdict: forced ? 'shortcut' : 'approved', reviewId: last.id, rounds, sent: false }
+    return { verdict: forced ? 'shortcut' : 'approved', rounds }
   }
   const asked = Math.max(0, ...comments.filter((c) => !byRabbit(c) && ASKED.test(c.body ?? '')).map((c) => at(c.createdAt)))
-  // Thread replies never wake the session: one that left a call to the user must stay waiting for it, and the re-review it asks for carries whatever is still open.
+  // A review asked for since the latest one is still to come; a review of an older commit gives way to the one of the new commit.
   const latest = last && last.state !== 'APPROVED' && at(last.submittedAt) > asked ? last : undefined
-  const sent = Boolean(latest && store.reviewSent(latest.id))
-  // A review of an older commit still counts until the session has seen it: it may have pushed before the review arrived.
-  if (latest && (latest.commit?.oid === pr.headRefOid || !sent)) {
+  if (latest && latest.commit?.oid === pr.headRefOid) {
     // CodeRabbit often approves seconds after commenting, so a fresh review is left to settle first.
-    if (now - at(latest.submittedAt) < RABBIT_SETTLE_MS) return { verdict: 'waiting', reviewId: null, rounds, sent: false }
-    return { verdict: rounds > RABBIT_MAX_ROUNDS ? 'limit' : 'changes', reviewId: latest.id, rounds, sent }
+    if (now - at(latest.submittedAt) < RABBIT_SETTLE_MS) return { verdict: 'waiting', rounds }
+    return { verdict: rounds > RABBIT_MAX_ROUNDS ? 'limit' : 'changes', rounds }
   }
-  const skipped = !reviews.length && !asked && comments.some((c) => byRabbit(c) && SKIPPED.test(c.body ?? ''))
-  if (skipped) {
-    const reviewId = `skip-${url}-${pr.headRefOid}`
-    return { verdict: 'skipped', reviewId, rounds, sent: store.reviewSent(reviewId) }
-  }
+  if (!reviews.length && !asked && comments.some((c) => byRabbit(c) && SKIPPED.test(c.body ?? ''))) return { verdict: 'skipped', rounds }
   // CodeRabbit gets 30 minutes from the later of the new commit and the latest request for a review.
   const waited = now - Math.max(store.headSeenAt(url, pr.headRefOid, now), asked)
-  return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', reviewId: null, rounds, sent: false }
+  return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', rounds }
 }
 
 function judge(pr: any, rabbit: RabbitReview | null): MergeReadiness {
@@ -145,14 +139,6 @@ export function refreshReviewRequests(): Promise<boolean> {
       }
     })
   })
-}
-
-/** Records that CodeRabbit's latest review of a pull request has been passed to its session. */
-export function markReviewSent(url: string) {
-  const rabbit = readiness.get(url)?.rabbit
-  if (!rabbit?.reviewId) return
-  store.markReviewSent(rabbit.reviewId)
-  rabbit.sent = true
 }
 
 /** Asks GitHub whether each pull request can be merged, and returns true when anything changed. */

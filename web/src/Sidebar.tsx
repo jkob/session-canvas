@@ -385,7 +385,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
         {tone && <span className={`pill tone-${tone.tone}`}>{tone.label}</span>}
         {session && <span className="path" title={session.cwd}>{session.cwd.split(/[\\/]/).slice(-2).join('/')}</span>}
       </div>
-      {view && <PullRequests ticket={view.ticket} />}
+      {view && <PullRequests view={view} />}
       {view && (
         <nav className="view-tabs">
           <button className={tab === 'session' ? 'is-active' : ''} onClick={() => setTab('session')}>

@@ -153,6 +153,7 @@ async function describe(agent: HerdrAgent): Promise<Session> {
     gitBranch: null,
     model: null,
     effort: null,
+    claudeVersion: null,
     updatedAt: null,
     bossProjectId: null,
     verifierTicketId: null,
@@ -163,6 +164,7 @@ async function describe(agent: HerdrAgent): Promise<Session> {
     const file = path.join(config.claudeDir, 'sessions', `${pid}.json`)
     const info = JSON.parse(fs.readFileSync(file, 'utf8'))
     session.sessionId = info.sessionId
+    session.claudeVersion = typeof info.version === 'string' ? info.version : null
     const transcript = transcriptPath(info.sessionId, info.cwd)
     if (transcript) {
       const meta = readMeta(transcript)
