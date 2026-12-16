@@ -38,7 +38,7 @@ function Steward({ view, pr, onError }: { view: TicketView; pr: PullRequest; onE
   return (
     <button
       className={watched ? 'ghost steward' : 'steward'}
-      disabled={busy || !able}
+      disabled={busy || !able || session.status === 'working' || session.status === 'blocked'}
       onClick={start}
       title={
         !able
