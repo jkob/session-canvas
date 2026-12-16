@@ -180,6 +180,12 @@ export const testIsStale = (run: Pick<Run, 'stage' | 'testedSha'> | null | undef
 
 export const WALL_SHARE_LIMIT = 15
 
+export interface SlashCommand {
+  name: string
+  description: string
+  builtIn: boolean
+}
+
 export const ATTACHMENT_MAX_MB = 25
 export const ATTACHMENTS_TOTAL_MAX_MB = 75
 
