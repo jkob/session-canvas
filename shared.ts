@@ -84,7 +84,9 @@ export const prSession = (own: Session[], headBranch: string | undefined) =>
 
 /** True while a /steward watch still runs: same Claude process and conversation (a restart or /clear ends it), and younger than the seven days /steward watches for. */
 export const watchRuns = (watch: Watch, session: Session, now = Date.now()) =>
-  watch.terminalId === session.terminalId && watch.claudePid === session.claudePid && watch.sessionId === session.sessionId && now - watch.startedAt < STEWARD_WATCH_MS
+  watch.claudePid !== null &&
+  watch.terminalId === session.terminalId &&
+  watch.claudePid === session.claudePid && watch.sessionId === session.sessionId && now - watch.startedAt < STEWARD_WATCH_MS
 
 /** True when a Claude Code version has /steward. */
 export function hasSteward(version: string | null): boolean {
