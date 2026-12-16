@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, PROJECT_SCOPE, sessionMatchesTicket } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, hasSteward, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION } from '../shared.ts'
 import { config, expand, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
@@ -17,7 +17,6 @@ import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProj
 import { listSessions, transcriptPath } from './sessions.ts'
 import { shareSoon, syncSharedWall, WALL_LIMITS, wallDocs } from './sharedwall.ts'
 import { readFrom } from './transcript.ts'
-import { sendReviews } from './reviews.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
 import { closeLeftoverChecks, currentUsage, isUsageProbe, refreshUsage } from './usage.ts'
 import { bossPrompt, projectOverview, ticketForFolder, wallContext } from './wall.ts'
@@ -70,6 +69,7 @@ const board = (): BoardState => ({
   me: viewer.me,
   wallDocs: wallDocs(),
   reviewRequests: reviewRequests(),
+  watches: store.watches(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -330,7 +330,7 @@ async function cruiseTick() {
         }
       })
     }
-    if ((await sendReviews(store.tickets(), sessions)) || actions.length) {
+    if (actions.length) {
       broadcastBoard()
       pollSessions()
     }
@@ -674,6 +674,25 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         if (!mayHaveArrived) for (const file of files) fs.rmSync(file, { force: true })
         throw err
       }
+      return { ok: true }
+    }
+    case 'POST tickets/:id/steward': {
+      const ticket = store.ticket(Number(id))
+      if (!ticket) throw new HttpError(404, 'Ticket not found')
+      const pr = ticket.prs.find((item) => item.url === body.url)
+      const merge = pr && mergeReadiness(pr.url)
+      if (!pr || !prIsOpen({ ...pr, merge })) throw new HttpError(404, 'This ticket has no open pull request at that address')
+      const own = implementers(ticket, sessions)
+      const author = own.find((s) => s.gitBranch && s.gitBranch === merge?.headBranch) ?? (own.length === 1 ? own[0] : undefined)
+      if (!author) throw new HttpError(409, "No session is open on this pull request's branch")
+      if (!hasSteward(author.claudeVersion)) {
+        throw new HttpError(409, `The session runs Claude Code ${author.claudeVersion ?? 'of an unknown version'}, and /steward needs ${STEWARD_MIN_VERSION} or later. Restart the session first.`)
+      }
+      if (author.status === 'working' || author.status === 'blocked') throw new HttpError(409, 'The session is busy. Start /steward once it has finished its turn.')
+      // CodeRabbit is a bot, so /steward reads its comments only when it is named.
+      await herdr('agent.prompt', { target: author.paneId, text: `/steward ${pr.url}${merge?.rabbit ? ' +coderabbitai' : ''}` })
+      store.setWatch(pr.url, author.terminalId)
+      broadcastBoard()
       return { ok: true }
     }
     case 'POST sessions/:id/implement': {

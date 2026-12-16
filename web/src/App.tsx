@@ -64,7 +64,7 @@ export function App() {
   const { board, sessions, herdrError, connected, transcript } = useLive(watched)
 
   const views = useMemo(
-    () => viewTickets(board.tickets, board.edges, sessions.filter((s) => s.bossProjectId === null), board.runs, board.me),
+    () => viewTickets(board.tickets, board.edges, sessions.filter((s) => s.bossProjectId === null), board.runs, board.me, board.watches),
     [board, sessions],
   )
   // In a project set to show only the user's tickets, other people's tickets and the arrows to them are left off the canvas.

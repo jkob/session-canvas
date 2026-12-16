@@ -12,6 +12,8 @@ export interface Session {
   gitBranch: string | null
   model: string | null
   effort: string | null
+  /** The Claude Code version the session's process runs. */
+  claudeVersion: string | null
   updatedAt: number | null
   bossProjectId: number | null
   verifierTicketId: number | null
@@ -57,12 +59,27 @@ export interface MergeReadiness {
   rabbit?: RabbitReview
 }
 
-/** Where CodeRabbit's review of the latest commit stands; `sent` says the canvas has passed this review to the session. */
+/** Where CodeRabbit's review of the latest commit stands. */
 export interface RabbitReview {
   verdict: 'approved' | 'changes' | 'skipped' | 'waiting' | 'stalled' | 'shortcut' | 'limit'
-  reviewId: string | null
   rounds: number
-  sent: boolean
+}
+
+/** A /steward watch the user started on a pull request, in the session with this terminal. */
+export interface Watch {
+  url: string
+  terminalId: string
+  startedAt: number
+}
+
+export const STEWARD_MIN_VERSION = '2.1.330'
+
+/** True when a Claude Code version has /steward. */
+export function hasSteward(version: string | null): boolean {
+  if (!version) return false
+  const [a, b] = [version, STEWARD_MIN_VERSION].map((v) => v.split('.').map(Number))
+  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
+  return true
 }
 
 export const RABBIT_MAX_ROUNDS = 8
@@ -232,6 +249,7 @@ export interface BoardState {
   /** The project's shared wall document in Linear, by project ID. */
   wallDocs: Record<number, string>
   reviewRequests: ReviewRequest[]
+  watches: Watch[]
 }
 
 /** A wall entry as the project's shared wall document keeps it. */

@@ -357,6 +357,10 @@ button.locate.herdr-link { color: var(--muted); }
 .pr-ref { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pr.is-settled .pr-title { font-weight: 400; color: var(--muted); }
 .pr.is-settled .merge-badge { color: var(--muted); }
+.pr-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pr-line .pr { flex: 1; }
+button.steward { flex: none; font-size: 12px; padding: 3px 10px; white-space: nowrap; }
+.pr-error { margin: 2px 8px 4px; }
 .prs-more { align-self: flex-start; font-size: 12px; margin: 2px 0 2px 34px; padding: 3px 6px; }
 
 .ticket.tone-needs-you { --ring: var(--red-bg); }
