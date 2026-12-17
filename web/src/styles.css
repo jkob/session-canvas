@@ -428,7 +428,15 @@ button.steward { flex: none; font-size: 12px; padding: 3px 10px; white-space: no
 .dialog label.inline input { width: auto; }
 .dialog label > .hint:first-of-type { display: inline; }
 
-.model-note { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; padding-right: 10px; margin-right: 2px; border-right: 1px solid var(--line); }
+.model-picker { position: relative; padding-right: 8px; margin-right: 2px; border-right: 1px solid var(--line); }
+.model-note { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; padding: 2px 4px; border: 0; }
+.model-note span { color: var(--muted); font-weight: 400; }
+.model-menu { left: 0; right: auto; bottom: calc(100% + 6px); width: 250px; }
+.model-menu code { color: var(--text); font: 600 12.5px 'Inter Variable', ui-sans-serif, system-ui; min-width: 52px; }
+.model-menu li[aria-selected='true'] code { color: var(--accent); }
+.model-menu li:hover { background: var(--surface-2); }
+.model-menu .model-menu-note { cursor: default; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); border-radius: 0; margin-top: 4px; padding-top: 7px; }
+.model-menu .model-menu-note:hover { background: none; }
 
 .list-gap { margin-top: 18px; }
 .session-row.is-off .session-text > span { color: var(--muted); }

@@ -358,6 +358,14 @@ export function sessionMatchesTicket(session: Session, ticket: Pick<Ticket, 'ide
   return mentionsIdentifier(session.cwd.split(/[\\/]/).pop() ?? '', ticket.identifier)
 }
 
+/** The models a session can switch to, by the alias `/model` takes. */
+export const MODELS = [
+  { alias: 'fable', label: 'Fable', note: 'Most capable' },
+  { alias: 'opus', label: 'Opus', note: 'Strong on complex work' },
+  { alias: 'sonnet', label: 'Sonnet', note: 'Fast, for everyday work' },
+  { alias: 'haiku', label: 'Haiku', note: 'Fastest, for simple work' },
+] as const
+
 const EFFORT_LABELS: Record<string, string> = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' }
 
 /** Returns a short label such as "Opus 5.5 (Med)" for a session's model and effort, or null when unknown. */

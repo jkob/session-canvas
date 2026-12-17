@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { SlashCommand } from '../../shared'
+import { MODELS, type SlashCommand } from '../../shared'
 import { api } from './api'
 
 const rank = (command: SlashCommand, query: string) => {
@@ -11,13 +11,17 @@ const rank = (command: SlashCommand, query: string) => {
   return name.includes(query) ? 3 : -1
 }
 
-/** Suggests the session's slash commands while the message is a lone "/word", and picks one with the arrow keys and Enter or Tab. */
+const MODEL_CHOICES: SlashCommand[] = MODELS.map((model) => ({ name: `model ${model.alias}`, description: `${model.label}. ${model.note}. Also becomes the default for new sessions.`, builtIn: true }))
+
+/** Suggests the session's slash commands while the message is a lone "/word", and the models after "/model ", and picks one with the arrow keys and Enter or Tab. */
 export function useCommandMenu(paneId: string | null, draft: string, setDraft: (text: string) => void, enabled: boolean) {
   const [commands, setCommands] = useState<{ paneId: string; list: SlashCommand[] } | null>(null)
   const [active, setActive] = useState(0)
   const [dismissed, setDismissed] = useState(false)
-  const typed = /^\/(\S*)$/.exec(draft)
-  const query = typed ? typed[1].toLowerCase() : null
+  // After "/model " the menu lists the models instead of the commands.
+  const model = /^\/model (\S*)$/i.exec(draft)
+  const typed = model ? null : /^\/(\S*)$/.exec(draft)
+  const query = model ? `model ${model[1].toLowerCase()}` : typed ? typed[1].toLowerCase() : null
 
   useEffect(() => {
     if (query === null) setDismissed(false)
@@ -36,13 +40,14 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
   }, [paneId, query === null])
 
   const items = useMemo(() => {
+    if (query !== null && model) return MODEL_CHOICES.filter((choice) => choice.name.startsWith(query))
     if (query === null || commands?.paneId !== paneId) return []
     return commands.list
       .map((command) => ({ command, score: rank(command, query) }))
       .filter((item) => item.score >= 0)
       .sort((a, b) => a.score - b.score || Number(b.command.builtIn) - Number(a.command.builtIn) || a.command.name.length - b.command.name.length || a.command.name.localeCompare(b.command.name))
       .map((item) => item.command)
-  }, [commands, paneId, query])
+  }, [commands, paneId, query, Boolean(model)])
   const open = enabled && query !== null && !dismissed && items.length > 0
   const current = Math.min(active, items.length - 1)
 
