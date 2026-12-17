@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Project, Session } from '../../shared'
 import { api } from './api'
-import { ALT } from './keys'
+import { SESSION_KEY } from './keys'
 import { sessionTone, type ChildStatus, type TicketView } from './status'
 
 const RANK: Record<Session['status'], number> = { blocked: 0, done: 1, idle: 2, unknown: 3, working: 4 }
@@ -183,7 +183,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
           title={`${session.verifierTicketId !== null ? 'Testing ' : ''}${view.ticket.identifier} ${view.ticket.title}`}
           subtitle=""
           child={child}
-          hotkey={index < 9 ? `${ALT}${index + 1}` : undefined}
+          hotkey={index < 9 ? `${SESSION_KEY}${index + 1}` : undefined}
           selected={selectedPaneId === session.paneId || (tester !== undefined && selectedPaneId === tester.paneId)}
           onOpen={() => onOpen(view.ticket.id, session.status !== 'blocked' && child?.paneId ? child.paneId : session.paneId)}
           onLocate={() => onLocate(view.ticket.id)}
