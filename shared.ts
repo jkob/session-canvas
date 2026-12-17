@@ -290,7 +290,6 @@ export const DEFAULT_SETTINGS: Settings = { sessionModel: '', stewardBot: 'coder
 
 const STEWARD_PLAIN_ARG = /^(low|medium|high|xhigh|max|#?\d+|https?:\/\/\S+)$/i
 
-/** Names the review bot on a plain /steward line, since /steward reads a bot's comments only when its line names it. */
 /** The pull request a /steward line starts a watch on, '' for the branch's own, or null when the line starts none. */
 export function stewardTarget(line: string): string | null {
   const args = line.trim().split(/\s+/)
@@ -298,6 +297,7 @@ export function stewardTarget(line: string): string | null {
   return args.find((word) => /^(#?\d+$|https?:)/i.test(word)) ?? ''
 }
 
+/** Names the review bot on a plain /steward line, since /steward reads a bot's comments only when its line names it. */
 export function withStewardBot(line: string, bot: string): string {
   const words = line.trim().split(/\s+/)
   if (!bot || words[0] !== '/steward' || !words.slice(1).every((word) => STEWARD_PLAIN_ARG.test(word))) return line

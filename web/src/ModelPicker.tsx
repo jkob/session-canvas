@@ -19,7 +19,7 @@ export function ModelPicker({ session, disabled, onPick }: { session: Session; d
 
   const pick = async (model: (typeof MODELS)[number]) => {
     setOpen(false)
-    if ((await onPick(model.alias)) && !session.model?.includes(model.alias)) setPicked({ paneId: session.paneId, from: session.model, label: model.label })
+    if (await onPick(model.alias)) setPicked(session.model?.includes(model.alias) ? null : { paneId: session.paneId, from: session.model, label: model.label })
   }
 
   return (

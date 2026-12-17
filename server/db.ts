@@ -324,6 +324,7 @@ export const store = {
     run('delete from watches where terminalId = ? or url = ?', session.terminalId, url)
     run('insert into watches (url, terminalId, claudePid, sessionId, startedAt) values (?,?,?,?,?)', url, session.terminalId, session.claudePid, session.sessionId, Date.now())
   },
+  endWatches: (terminalId: string) => run('delete from watches where terminalId = ?', terminalId),
   /** Returns when the canvas first saw this commit at the head of the pull request, recording now if it is new. */
   headSeenAt(url: string, sha: string, now: number): number {
     const seen = all<{ sha: string; at: number }>('select sha, at from head_seen where url = ?', url)[0]
