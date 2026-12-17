@@ -23,9 +23,8 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
   const typed = model ? null : /^\/(\S*)$/.exec(draft)
   const query = model ? `model ${model[1].toLowerCase()}` : typed ? typed[1].toLowerCase() : null
 
-  useEffect(() => {
-    if (query === null) setDismissed(false)
-  }, [query])
+  // Esc on the command list does not also hide the model list.
+  useEffect(() => setDismissed(false), [query === null, Boolean(model)])
   useEffect(() => setActive(0), [query, paneId])
   // Fetched again for every new "/": a fresh session's skills, a /clear or a new plugin change the list.
   useEffect(() => {
@@ -40,7 +39,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
   }, [paneId, query === null, Boolean(model)])
 
   const items = useMemo(() => {
-    if (query !== null && model) return MODEL_CHOICES.filter((choice) => choice.name.startsWith(query))
+    if (model && query !== null) return MODEL_CHOICES.filter((choice) => choice.name.startsWith(query))
     if (query === null || commands?.paneId !== paneId) return []
     return commands.list
       .map((command) => ({ command, score: rank(command, query) }))
