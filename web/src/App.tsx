@@ -7,7 +7,7 @@ import { api, useLive } from './api'
 import { FocusContext, nodeTypes } from './nodes'
 import { ProjectDialog } from './ProjectDialog'
 import { Search } from './Search'
-import { isShortcut, stepSession } from './keys'
+import { isShortcut, openTicketSession, stepSession } from './keys'
 import { Shortcuts } from './Shortcuts'
 import { SessionList } from './SessionList'
 import { Sidebar } from './Sidebar'
@@ -47,9 +47,19 @@ export function App() {
   const [watched, setWatched] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
+  const [focusComposer, setFocusComposer] = useState(false)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Works while typing too, so you can jump between sessions from the input.
+      const digit = /^Digit([1-9])$/.exec(event.code)
+      if (digit && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !document.querySelector('.scrim')) {
+        if (openTicketSession(Number(digit[1]) - 1)) {
+          event.preventDefault()
+          setFocusComposer(true)
+        }
+        return
+      }
       if (!isShortcut(event)) return
       const key = event.key.toLowerCase()
       if (key === '?') setShowShortcuts(true)
@@ -447,6 +457,8 @@ export function App() {
             onLocate={locate}
             width={sidebarWidth}
             sessionTabSignal={sessionTabSignal}
+            focusComposer={focusComposer}
+            onComposerFocused={() => setFocusComposer(false)}
             onResize={resizeSidebar}
           />
         )}

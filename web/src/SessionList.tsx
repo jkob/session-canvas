@@ -167,6 +167,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
 
       <h3 className="list-gap">Ticket sessions</h3>
       <p className="hint">Sessions on a ticket's branch, the ones needing you first.</p>
+      <div className="ticket-sessions">
       {ticketSessions.map(({ view, session, child, tester }) => (
         <Row
           key={`${view.ticket.id}:${session.paneId}`}
@@ -180,6 +181,7 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
           onError={onError}
         />
       ))}
+      </div>
       {!ticketSessions.length && <p className="hint">None yet. Start one from a ticket.</p>}
 
       {otherSessions.length > 0 && (

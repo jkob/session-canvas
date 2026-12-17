@@ -4,6 +4,7 @@ const KEYS: Array<[keys: string[], what: string]> = [
   [['⌘', 'K'], 'Search tickets, pull requests and walls'],
   [['J'], 'Open the next session in the list'],
   [['K'], 'Open the previous session in the list'],
+  [['⌘', '1–9'], 'Open that ticket session, counting down the "Ticket sessions" list, with its input focused (Ctrl on Windows)'],
   [['I'], 'Type in the open session, or answer in its terminal while it asks something'],
   [['Enter'], 'Send the message; Shift+Enter starts a new line'],
   [['Esc'], 'Leave the field you are typing in, then close the dialog or the sidebar'],
