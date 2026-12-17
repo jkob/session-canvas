@@ -307,7 +307,12 @@ export const store = {
   },
 
   settings(): Settings {
-    const saved = Object.fromEntries(all<{ key: string; value: string }>('select key, value from settings').map((row) => [row.key, JSON.parse(row.value)]))
+    const saved: Record<string, unknown> = {}
+    for (const row of all<{ key: string; value: string }>('select key, value from settings')) {
+      try {
+        saved[row.key] = JSON.parse(row.value)
+      } catch {}
+    }
     return { ...DEFAULT_SETTINGS, ...saved }
   },
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) =>

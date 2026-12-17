@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MODELS, type SlashCommand } from '../../shared'
+import { MODEL_DEFAULT_NOTE, MODELS, type SlashCommand } from '../../shared'
 import { api } from './api'
 
 const rank = (command: SlashCommand, query: string) => {
@@ -11,9 +11,9 @@ const rank = (command: SlashCommand, query: string) => {
   return name.includes(query) ? 3 : -1
 }
 
-const MODEL_CHOICES: SlashCommand[] = MODELS.map((model) => ({ name: `model ${model.alias}`, description: `${model.label}. ${model.note}. Also becomes the default for new sessions.`, builtIn: true }))
+const MODEL_CHOICES: SlashCommand[] = MODELS.map((model) => ({ name: `model ${model.alias}`, description: `${model.label}. ${model.note}. ${MODEL_DEFAULT_NOTE}`, builtIn: true }))
 
-/** Suggests the session's slash commands while the message is a lone "/word", and the models after "/model ", and picks one with the arrow keys and Enter or Tab. */
+/** Suggests slash commands for a lone "/word" and models after "/model ", picked with the arrow keys and Enter or Tab. */
 export function useCommandMenu(paneId: string | null, draft: string, setDraft: (text: string) => void, enabled: boolean) {
   const [commands, setCommands] = useState<{ paneId: string; list: SlashCommand[] } | null>(null)
   const [active, setActive] = useState(0)
@@ -29,7 +29,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
   useEffect(() => setActive(0), [query, paneId])
   // Fetched again for every new "/": a fresh session's skills, a /clear or a new plugin change the list.
   useEffect(() => {
-    if (!paneId || query === null) return
+    if (!paneId || query === null || model) return
     let live = true
     api<{ commands: SlashCommand[] }>('GET', `/sessions/${encodeURIComponent(paneId)}/commands`)
       .then((r) => live && setCommands({ paneId, list: r.commands }))
@@ -37,7 +37,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
     return () => {
       live = false
     }
-  }, [paneId, query === null])
+  }, [paneId, query === null, Boolean(model)])
 
   const items = useMemo(() => {
     if (query !== null && model) return MODEL_CHOICES.filter((choice) => choice.name.startsWith(query))
@@ -47,7 +47,7 @@ export function useCommandMenu(paneId: string | null, draft: string, setDraft: (
       .filter((item) => item.score >= 0)
       .sort((a, b) => a.score - b.score || Number(b.command.builtIn) - Number(a.command.builtIn) || a.command.name.length - b.command.name.length || a.command.name.localeCompare(b.command.name))
       .map((item) => item.command)
-  }, [commands, paneId, query, Boolean(model)])
+  }, [commands, paneId, query])
   const open = enabled && query !== null && !dismissed && items.length > 0
   const current = Math.min(active, items.length - 1)
 

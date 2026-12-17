@@ -276,23 +276,28 @@ export interface BoardState {
   wallDocs: Record<number, string>
   reviewRequests: ReviewRequest[]
   watches: Watch[]
-  settings: Settings
 }
 
-/** What the user chose in the Settings dialog. Each setting has a default, so a new one works before anyone opens the dialog. */
+/** What the user chose in the Settings dialog; every setting has a default. */
 export interface Settings {
+  /** The model alias the canvas starts sessions on, or '' for Claude Code's own default. */
+  sessionModel: string
   /** The review bot /steward also reads, by its GitHub name without "[bot]", or '' for none. */
   stewardBot: string
 }
 
-export const DEFAULT_SETTINGS: Settings = { stewardBot: 'coderabbitai' }
+export const DEFAULT_SETTINGS: Settings = { sessionModel: '', stewardBot: 'coderabbitai' }
 
 const STEWARD_PLAIN_ARG = /^(low|medium|high|xhigh|max|#?\d+|https?:\/\/\S+)$/i
 
-/**
- * Returns a /steward line with the review bot named, since /steward reads a bot's comments only when the line names it.
- * A line that already names a bot, or says anything but an effort level and a pull request, is returned as it is.
- */
+/** Names the review bot on a plain /steward line, since /steward reads a bot's comments only when its line names it. */
+/** The pull request a /steward line starts a watch on, '' for the branch's own, or null when the line starts none. */
+export function stewardTarget(line: string): string | null {
+  const args = line.trim().split(/\s+/)
+  if (args.shift() !== '/steward' || !args.every((word) => STEWARD_PLAIN_ARG.test(word) || /^\+[\w-]+$/.test(word))) return null
+  return args.find((word) => /^(#?\d+$|https?:)/i.test(word)) ?? ''
+}
+
 export function withStewardBot(line: string, bot: string): string {
   const words = line.trim().split(/\s+/)
   if (!bot || words[0] !== '/steward' || !words.slice(1).every((word) => STEWARD_PLAIN_ARG.test(word))) return line
@@ -386,6 +391,8 @@ export const MODELS = [
   { alias: 'sonnet', label: 'Sonnet', note: 'Fast, for everyday work' },
   { alias: 'haiku', label: 'Haiku', note: 'Fastest, for simple work' },
 ] as const
+
+export const MODEL_DEFAULT_NOTE = "Also becomes Claude Code's default for new sessions."
 
 const EFFORT_LABELS: Record<string, string> = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' }
 

@@ -473,7 +473,7 @@ export function App() {
       {dialog && <ProjectDialog project={dialog} defaultRepo={board.defaultRepo} onClose={() => setDialog(null)} />}
       {draft && <DraftDialog ticket={draft} onClose={() => setDraft(null)} />}
       {showShortcuts && <Shortcuts onClose={() => setShowShortcuts(false)} />}
-      {showSettings && <SettingsDialog settings={board.settings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
     </div>
   )
 }
