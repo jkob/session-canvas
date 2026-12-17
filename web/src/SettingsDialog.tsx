@@ -54,7 +54,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             ))}
           </select>
           <span className="hint">
-            The model every session the canvas starts runs on: ticket sessions, cruise and its test sessions, project bosses and "+ New session". Switching the model inside a session
+            The model every session the canvas starts runs on: ticket sessions, cruise and its test sessions, new project bosses and "+ New session". A boss that continues its earlier
+            conversation keeps its own model. Switching the model inside a session
             changes Claude Code's default, so pick one here to keep new sessions, cruise's included, off whatever you last switched to.
           </span>
         </label>

@@ -406,7 +406,7 @@ async function startBoss(projectId: number, scoping = false) {
           { quote: `Boss: ${project.name}` },
           '--append-system-prompt',
           { fileContents: promptFile },
-          ...(scoping ? ['--model', config.scopeModel, '--effort', config.scopeEffort, { quote: 'Scope this project now, following your instructions.' }] : modelArgs()),
+          ...(scoping ? ['--model', config.scopeModel, '--effort', config.scopeEffort, { quote: 'Scope this project now, following your instructions.' }] : resume.length ? [] : modelArgs()),
         ],
       },
       config.dataDir,
@@ -463,17 +463,19 @@ function saveAttachments(list: unknown): string[] {
 }
 
 /** Records the watch a /steward typed in the sidebar starts, as the "Watch with /steward" button does. */
-function recordTypedWatch(paneId: string, line: string) {
+function recordTypedWatch(session: Session | undefined, line: string) {
   const target = stewardTarget(line)
-  const session = sessions.find((item) => item.paneId === paneId)
   if (target === null || !session || !hasSteward(session.claudeVersion)) return
+  // A pull request address may carry more than the pull request itself, such as /files or a comment anchor.
+  const wanted = /^https?:\/\/[^?#]*?\/pull\/\d+/.exec(target)?.[0] ?? `/pull/${target.replace('#', '')}`
   for (const ticket of store.tickets()) {
+    // The session list is rebuilt every second, so sessions are compared by pane, not by object.
     const own = implementers(ticket, sessions)
-    if (!own.includes(session)) continue
+    if (!own.some((item) => item.paneId === session.paneId)) continue
     const pr = ticket.prs.find((item) => {
       const merge = mergeReadiness(item.url)
       if (!prIsOpen({ ...item, merge })) return false
-      return target ? item.url === target || item.url.endsWith(`/pull/${target.replace('#', '')}`) : prSession(own, merge?.headBranch) === session
+      return target ? item.url.endsWith(wanted) : prSession(own, merge?.headBranch)?.paneId === session.paneId
     })
     if (!pr) continue
     store.setWatch(pr.url, session)
@@ -719,6 +721,8 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     case 'POST sessions/:id/prompt': {
       const typed = typeof body.text === 'string' && body.text.trim() ? body.text : ''
       const text = withStewardBot(typed, store.settings().stewardBot)
+      // /steward starts only at Claude's prompt, so the session's state from before the send decides whether a watch began.
+      const ready = sessions.find((item) => item.paneId === id && atPrompt(item))
       const target = requirePane(id)
       if (!text && !body.attachments?.length) throw new HttpError(400, 'Nothing to send')
       const files = saveAttachments(body.attachments)
@@ -729,9 +733,15 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         // After a timeout the message may still arrive, so keep its files for the session to open.
         const mayHaveArrived = err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply')
         if (!mayHaveArrived) for (const file of files) fs.rmSync(file, { force: true })
+        else if (!files.length) recordTypedWatch(ready, text)
         throw err
       }
-      recordTypedWatch(target, text)
+      if (!files.length) recordTypedWatch(ready, text)
+      const stopped = /^\/steward\s+stop\s*$/.test(text) && sessions.find((item) => item.paneId === id)
+      if (stopped) {
+        store.endWatches(stopped.terminalId)
+        broadcastBoard()
+      }
       return { ok: true }
     }
     case 'POST tickets/:id/steward': {
