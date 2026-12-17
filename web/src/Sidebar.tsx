@@ -28,6 +28,9 @@ interface Props {
   width: number
   onResize: (width: number) => void
   sessionTabSignal: number
+  /** Set when a shortcut opened this session: focus its input once it shows. */
+  focusComposer: boolean
+  onComposerFocused: () => void
 }
 
 const BOSS_STARTERS = [
@@ -105,7 +108,7 @@ const toBase64 = (file: File) =>
 const takesOver = (err: unknown) =>
   err instanceof ApiError && err.code === 'assigned' && window.confirm(`${err.message}. Take it over? It will be assigned to you in Linear.`)
 
-export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcript, onPickSession, onClose, onLocate, width, onResize, sessionTabSignal }: Props) {
+export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcript, onPickSession, onClose, onLocate, width, onResize, sessionTabSignal, focusComposer, onComposerFocused }: Props) {
   const [chosenTab, setTab] = useState<'session' | 'testing' | 'linear'>('session')
   const subjectId = view ? `t${view.ticket.id}` : boss ? `b${boss.project.id}` : null
   useEffect(() => setTab('session'), [subjectId, sessionTabSignal])
@@ -243,6 +246,14 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   useEffect(() => {
     if (blocked) screenBox.current?.focus()
   }, [blocked, paneId])
+
+  useEffect(() => {
+    if (!focusComposer) return
+    const box = blocked ? screenBox.current : composer.current
+    if (!box) return
+    box.focus()
+    onComposerFocused()
+  }, [focusComposer, blocked, paneId, tab])
 
   const onScreenKey = (event: React.KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return

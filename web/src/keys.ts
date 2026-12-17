@@ -16,3 +16,13 @@ export function stepSession(step: 1 | -1) {
   next.querySelector<HTMLButtonElement>('.session-open')!.click()
   next.scrollIntoView({ block: 'nearest' })
 }
+
+/** Opens the ticket session at this place in the left list, counting from 0; returns false when there is none. */
+export function openTicketSession(index: number): boolean {
+  const row = document.querySelectorAll<HTMLElement>('.session-panel .ticket-sessions .session-row')[index]
+  const open = row?.querySelector<HTMLButtonElement>('.session-open')
+  if (!open) return false
+  open.click()
+  row.scrollIntoView({ block: 'nearest' })
+  return true
+}
