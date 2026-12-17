@@ -323,6 +323,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .session-text { display: flex; flex-direction: column; min-width: 0; }
 .session-text span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; }
 .session-text small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-hotkey { flex: none; margin: 2px 0 0 auto; font: 10px 'Inter Variable', ui-sans-serif, system-ui; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 15px; }
 .session-close { visibility: hidden; padding: 4px 7px; margin: 3px 2px 0 0; }
 .session-row:hover .session-close, .session-close:focus-visible { visibility: visible; }
 .session-row.is-confirming { flex-direction: column; gap: 8px; padding: 9px; border-color: var(--red); background: var(--red-bg); font-size: 13px; line-height: 1.4; }

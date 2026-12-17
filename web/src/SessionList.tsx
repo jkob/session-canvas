@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Project, Session } from '../../shared'
 import { api } from './api'
+import { ALT } from './keys'
 import { sessionTone, type ChildStatus, type TicketView } from './status'
 
 const RANK: Record<Session['status'], number> = { blocked: 0, done: 1, idle: 2, unknown: 3, working: 4 }
@@ -44,6 +45,7 @@ function Row({
   title,
   subtitle,
   child,
+  hotkey,
   selected,
   onOpen,
   onLocate,
@@ -53,6 +55,7 @@ function Row({
   title: string
   subtitle: string
   child?: ChildStatus | null
+  hotkey?: string
   selected: boolean
   onOpen: () => void
   onLocate?: () => void
@@ -104,6 +107,11 @@ function Row({
             {[ago(session.updatedAt), subtitle].filter(Boolean).map((part) => ` · ${part}`)}
           </small>
         </span>
+        {hotkey && (
+          <kbd className="row-hotkey" title={`${hotkey} opens this session`}>
+            {hotkey}
+          </kbd>
+        )}
       </button>
       <button className="session-close ghost" onClick={() => setConfirming(true)} aria-label={`Close session ${title}`} title="Close this session">
         ✕
@@ -168,13 +176,14 @@ export function SessionList({ views, projects, bossSessions, selectedBossId, onO
       <h3 className="list-gap">Ticket sessions</h3>
       <p className="hint">Sessions on a ticket's branch, the ones needing you first.</p>
       <div className="ticket-sessions">
-      {ticketSessions.map(({ view, session, child, tester }) => (
+      {ticketSessions.map(({ view, session, child, tester }, index) => (
         <Row
           key={`${view.ticket.id}:${session.paneId}`}
           session={session}
           title={`${session.verifierTicketId !== null ? 'Testing ' : ''}${view.ticket.identifier} ${view.ticket.title}`}
           subtitle=""
           child={child}
+          hotkey={index < 9 ? `${ALT}${index + 1}` : undefined}
           selected={selectedPaneId === session.paneId || (tester !== undefined && selectedPaneId === tester.paneId)}
           onOpen={() => onOpen(view.ticket.id, session.status !== 'blocked' && child?.paneId ? child.paneId : session.paneId)}
           onLocate={() => onLocate(view.ticket.id)}
