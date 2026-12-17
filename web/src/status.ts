@@ -1,5 +1,5 @@
 import type { Edge, Person, Run, Session, Ticket, Watch } from '../../shared'
-import { hasSteward, HUMAN_WAITS, prIsOpen, prSession, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner, watchRuns } from '../../shared'
+import { HUMAN_WAITS, prIsOpen, prSession, RABBIT_TEXT, sessionMatchesTicket, ticketClosed, ticketOwner, watchRuns } from '../../shared'
 
 export type Tone = 'needs-you' | 'working' | 'blocked-dep' | 'ready' | 'done'
 
@@ -13,10 +13,12 @@ export interface TicketView {
   child: ChildStatus | null
   /** True when someone else has the ticket and none of the user's sessions work on it. */
   theirs: boolean
-  /** Open pull requests a /steward watch runs on, in a session that is still open. */
+  /** Open pull requests a watch runs on, in a session that is still open. */
   watchedPrs: string[]
-  /** Terminals of the ticket's sessions that run a /steward watch; a session runs one at a time. */
+  /** Terminals of the ticket's sessions that run a watch; a session runs one at a time. */
   watchingTerminals: string[]
+  /** The watches that run on the ticket's open pull requests. */
+  watches: Watch[]
 }
 
 export interface ChildStatus {
@@ -25,8 +27,8 @@ export interface ChildStatus {
   paneId: string | null
 }
 
-/** Returns what a ticket's test session or its pull requests' /steward watch is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
-export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs' | 'watchingTerminals'>): ChildStatus | null {
+/** Returns what a ticket's test session or its pull requests' watch is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
+export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs' | 'watchingTerminals' | 'watches'>): ChildStatus | null {
   if (closed(view.ticket)) return null
   const tester = view.sessions.find((s) => s.verifierTicketId !== null)
   if (tester?.status === 'blocked') return { text: 'Test is asking you', tone: 'needs-you', paneId: tester.paneId }
@@ -38,25 +40,23 @@ export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run'
   if (!open.length || own.some((s) => s.status === 'working' || s.status === 'blocked')) return null
   if (!own.length) return rabbit?.verdict === 'changes' ? { text: 'CodeRabbit asked for changes, and no session is open', tone: 'needs-you', paneId: null } : null
   if (open.every((pr) => pr.merge?.state === 'ready')) return null
-  // /steward starts only when the user types it, so a pull request whose session watches nothing waits for them.
+  // The session went back to the pull request and left work on it, or went back too often: that is the user's now.
+  const stuck = view.watches.find((watch) => watch.stuck)
+  if (stuck) return { text: stuck.stuck!, tone: 'needs-you', paneId: null }
+  // A watch starts only when the user asks for one, so a pull request whose session watches nothing waits for them.
   for (const pr of open) {
     const session = prSession(own, pr.merge?.headBranch)
     if (pr.merge?.state === 'ready' || view.watchedPrs.includes(pr.url) || (session && view.watchingTerminals.includes(session.terminalId))) continue
-    const text = !session ? "No session is open on the pull request's branch" : hasSteward(session.claudeVersion) ? 'Start /steward on the pull request' : 'Restart the session to use /steward'
-    return { text, tone: 'needs-you', paneId: null }
+    return { text: session ? 'Start a watch on the pull request' : "No session is open on the pull request's branch", tone: 'needs-you', paneId: null }
   }
-  // /steward does not ask CodeRabbit for a review it skipped or never gave, so those come back to the user.
+  // The canvas's watch asks CodeRabbit once for a review it skipped or never gave; /steward never does, and a second miss is the user's.
   if (rabbit && ['skipped', 'stalled', 'shortcut', 'limit'].includes(rabbit.verdict)) return { text: RABBIT_TEXT[rabbit.verdict], tone: 'needs-you', paneId: null }
-  // A draft, a human review or branch rules are the user's: /steward cannot clear them, so the session's own state shows.
+  // A draft, a human review or branch rules are the user's: a watch cannot clear them, so the session's own state shows.
   if (!rabbit && open.some((pr) => pr.merge && HUMAN_WAITS.includes(pr.merge.reason))) return null
-  // A watch ends a turn on every check it makes, so a finished turn under a watch is not one for the user; questions come as prompts.
+  // A finished turn under a watch is not one for the user: the watch sends the session back when there is work, and questions come as prompts.
   const reason = rabbit ? RABBIT_TEXT[rabbit.verdict] : open.map((pr) => pr.merge?.reason).find(Boolean)
-  return { text: reason ? `/steward is watching · ${reason}` : '/steward is watching the pull request', tone: 'working', paneId: null }
-}
-
-/** The open pull requests of a ticket that a /steward watch still runs on. */
-export function watchedPrs(ticket: Ticket, own: Session[], watches: Watch[]): string[] {
-  return ticket.prs.filter((pr) => prIsOpen(pr) && watches.some((w) => w.url === pr.url && own.some((s) => watchRuns(w, s)))).map((pr) => pr.url)
+  const by = view.watches.some((watch) => watch.kind === 'canvas') ? 'Watching' : '/steward is watching'
+  return { text: reason ? `${by} · ${reason}` : `${by} the pull request`, tone: 'working', paneId: null }
 }
 
 const closed = ticketClosed
@@ -83,10 +83,12 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     const run = runs.find((r) => r.ticketId === ticket.id) ?? null
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
-    const watched = watchedPrs(ticket, own, watches)
     // A watch on a pull request that has merged or closed has ended, so it no longer covers the session.
-    const watching = own.filter((s) => watches.some((w) => watched.includes(w.url) && watchRuns(w, s))).map((s) => s.terminalId)
-    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched, watchingTerminals: watching })
+    const open = ticket.prs.filter(prIsOpen).map((pr) => pr.url)
+    const running = watches.filter((w) => open.includes(w.url) && own.some((s) => watchRuns(w, s)))
+    const watched = running.map((w) => w.url)
+    const watching = own.filter((s) => running.some((w) => watchRuns(w, s))).map((s) => s.terminalId)
+    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched, watchingTerminals: watching, watches: running })
     const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
     const working = own.find((s) => s.status === 'working')
@@ -104,6 +106,6 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     }
     else [tone, label] = ['ready', others ? `Assigned to ${ticket.assignee}` : 'No session']
     const theirs = others && !own.length
-    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched, watchingTerminals: watching }
+    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched, watchingTerminals: watching, watches: running }
   })
 }

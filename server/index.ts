@@ -5,11 +5,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION, stewardTarget, withStewardBot } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, DEFAULT_WATCH_PROMPT, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, stewardTarget, watchRuns, withStewardBot } from '../shared.ts'
+import { watchMessage, watchStep, type Local } from './watch.ts'
 import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
-import { mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
+import { comment, mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
 import { slashCommands } from './commands.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
@@ -346,6 +347,97 @@ async function cruiseTick() {
   }
 }
 
+/** Where a session's folder stands against the pull request's branch as last pushed or fetched, or null when it is on another branch or that branch was never pushed from here. */
+function localCommits(session: Session, branch: string | undefined): Local | null {
+  if (!branch || session.gitBranch !== branch) return null
+  const read = (...args: string[]) => execFileSync('git', ['-C', session.cwd, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  try {
+    return { head: read('rev-parse', 'HEAD'), ahead: Number(read('rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`)) }
+  } catch {
+    return null
+  }
+}
+
+const RABBIT_UNASKED = ['skipped', 'stalled']
+const NUDGE_LANDS_MS = 20 * 1000
+const GONE_MS = 2 * 60 * 1000
+const ASK_AGAIN_MS = 5 * 60 * 1000
+// Kept in memory: how long a watch's session has been missing, and when asking for a review or typing into the session last failed.
+const goneSince = new Map<string, number>()
+const askFailedAt = new Map<string, number>()
+const nudgeFailedAt = new Map<string, number>()
+const NUDGE_AGAIN_MS = 60 * 1000
+
+let watchTicking = false
+/** Runs the canvas's own watches: sends a session at its prompt back to a pull request that needs work, and hands the pull request to the user when the session leaves it. */
+async function watchTick() {
+  if (watchTicking || herdrError) return
+  watchTicking = true
+  try {
+    const settings = store.settings()
+    const now = Date.now()
+    let changed = false
+    for (const watch of store.watchRows()) {
+      if (watch.kind !== 'canvas') continue
+      const merge = mergeReadiness(watch.url)
+      const session = sessions.find((item) => item.terminalId === watch.terminalId)
+      if (session) goneSince.delete(watch.url)
+      else if (!goneSince.has(watch.url)) goneSince.set(watch.url, now)
+      // A closed session ends its watch, once it has stayed away long enough not to be a hiccup in herdr's list.
+      const gone = !session && now - goneSince.get(watch.url)! > GONE_MS
+      if (gone || merge?.state === 'merged' || merge?.state === 'closed') {
+        store.endWatch(watch.url)
+        goneSince.delete(watch.url)
+        changed = true
+        continue
+      }
+      if (!merge || !session) continue
+      // CodeRabbit reviews a commit it skipped or missed only when asked, once for each commit.
+      const unasked = /^coderabbitai$/i.test(settings.stewardBot) && merge.headSha && watch.askedSha !== merge.headSha && RABBIT_UNASKED.includes(merge.rabbit?.verdict ?? '')
+      if (unasked && now - (askFailedAt.get(watch.url) ?? 0) > ASK_AGAIN_MS) {
+        try {
+          await comment(watch.url, '@coderabbitai review')
+          store.setWatchAsked(watch.url, merge.headSha!)
+          refreshPullRequests()
+        } catch (err) {
+          askFailedAt.set(watch.url, now)
+          console.error('Could not ask CodeRabbit for a review:', (err as Error).message)
+        }
+      }
+      if (!atPrompt(session)) {
+        // The session is at work again, so whatever it left is no longer waiting for the user.
+        if (session.status === 'working' && watch.stuck) {
+          store.setWatchStuck(watch.url, null)
+          changed = true
+        }
+        continue
+      }
+      if (now - watch.nudgedAt < NUDGE_LANDS_MS || now - (nudgeFailedAt.get(watch.url) ?? 0) < NUDGE_AGAIN_MS) continue
+      const step = watchStep(watch, merge, () => localCommits(session, merge.headBranch), session.updatedAt ?? 0, now)
+      if (step.type === 'nudge') {
+        try {
+          await herdr('agent.prompt', { target: session.paneId, text: watchMessage(watch.url, step.points, settings.stewardBot, settings.watchPrompt) })
+        } catch (err) {
+          // After a timeout the message may still arrive, and sending it twice would start two turns.
+          if (!(err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply'))) {
+            nudgeFailedAt.set(watch.url, now)
+            console.error(`The watch on ${watch.url} could not reach its session:`, (err as Error).message)
+            continue
+          }
+        }
+        store.watchNudged(watch.url, step.key)
+        changed = true
+      } else if (step.type === 'settle' && step.stuck !== watch.stuck) {
+        store.setWatchStuck(watch.url, step.stuck)
+        changed = true
+      }
+    }
+    if (changed) broadcastBoard()
+  } finally {
+    watchTicking = false
+  }
+}
+
 async function recordVerdict(ticketId: number, body: unknown) {
   const ticket = store.ticket(ticketId)
   const run = store.run(ticketId)
@@ -462,7 +554,7 @@ function saveAttachments(list: unknown): string[] {
   })
 }
 
-/** Records the watch a /steward typed in the sidebar starts, as the "Watch with /steward" button does. */
+/** Records the watch a /steward typed in the sidebar starts. */
 function recordTypedWatch(session: Session | undefined, line: string) {
   const target = stewardTarget(line)
   if (target === null || !session || !hasSteward(session.claudeVersion)) return
@@ -705,12 +797,14 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     case 'GET settings':
       return store.settings()
     case 'PATCH settings': {
-      if (typeof body.stewardBot !== 'string' || typeof body.sessionModel !== 'string') throw new HttpError(400, 'Send every setting')
+      if ([body.stewardBot, body.sessionModel, body.watchPrompt].some((value) => typeof value !== 'string')) throw new HttpError(400, 'Send every setting')
+      if (body.watchPrompt.length > 4000) throw new HttpError(400, 'The watch instructions are longer than 4000 characters')
       const bot = body.stewardBot.trim().replace(/^[+@]/, '').replace(/\[bot\]$/i, '')
       if (bot && !/^[a-z0-9][a-z0-9-]*$/i.test(bot)) throw new HttpError(400, 'A bot name has only letters, digits and hyphens, like coderabbitai')
       if (body.sessionModel && !MODELS.some((model) => model.alias === body.sessionModel)) throw new HttpError(400, 'Unknown model')
       store.setSetting('stewardBot', bot)
       store.setSetting('sessionModel', body.sessionModel)
+      store.setSetting('watchPrompt', body.watchPrompt.trim() || DEFAULT_WATCH_PROMPT)
       return store.settings()
     }
     case 'POST sessions': {
@@ -744,25 +838,28 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       }
       return { ok: true }
     }
-    case 'POST tickets/:id/steward': {
+    case 'POST tickets/:id/watch': {
       const ticket = store.ticket(Number(id))
       if (!ticket) throw new HttpError(404, 'Ticket not found')
       const pr = ticket.prs.find((item) => item.url === body.url)
       const merge = pr && mergeReadiness(pr.url)
       if (!pr || !prIsOpen({ ...pr, merge })) throw new HttpError(404, 'This ticket has no open pull request at that address')
+      if (body.on === false) {
+        store.endWatch(pr.url)
+        broadcastBoard()
+        return { ok: true }
+      }
       const author = prSession(implementers(ticket, sessions), merge?.headBranch)
       if (!author) throw new HttpError(409, "No session is open on this pull request's branch")
-      if (!hasSteward(author.claudeVersion)) {
-        throw new HttpError(409, `The session runs Claude Code ${author.claudeVersion ?? 'of an unknown version'}, and /steward needs ${STEWARD_MIN_VERSION} or later. Restart the session first.`)
+      // A /steward in the same session would answer the same pull request, so it is stopped first.
+      if (store.watches().some((watch) => watch.kind === 'steward' && watchRuns(watch, author))) {
+        if (!atPrompt(author)) throw new HttpError(409, 'The session is busy under /steward. Start the watch once it has finished its turn.')
+        await herdr('agent.prompt', { target: author.paneId, text: '/steward stop' }).catch((err) => {
+          // After a timeout the stop may still arrive, so the canvas takes over either way.
+          if (!(err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply'))) throw err
+        })
       }
-      if (!atPrompt(author)) throw new HttpError(409, 'The session is busy. Start /steward once it has finished its turn.')
-      try {
-        await herdr('agent.prompt', { target: author.paneId, text: withStewardBot(`/steward ${pr.url}`, store.settings().stewardBot) })
-      } catch (err) {
-        const mayHaveArrived = err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply')
-        if (!mayHaveArrived) throw err
-      }
-      store.setWatch(pr.url, author)
+      store.setWatch(pr.url, author, 'canvas')
       broadcastBoard()
       return { ok: true }
     }
@@ -894,6 +991,7 @@ if (config.linearApiKey) backgroundSync()
 refreshPullRequests()
 setInterval(refreshPullRequests, 60 * 1000)
 setInterval(cruiseTick, 5000)
+setInterval(watchTick, 5000)
 const usageCheck = () => refreshUsage().then((changed) => changed && broadcastBoard(), (err) => console.error('Usage check failed:', err.message))
 if (config.usageEveryMs > 0) {
   setInterval(usageCheck, config.usageEveryMs)
