@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION, withStewardBot } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION, stewardTarget, withStewardBot } from '../shared.ts'
 import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
@@ -70,7 +70,6 @@ const board = (): BoardState => ({
   wallDocs: wallDocs(),
   reviewRequests: reviewRequests(),
   watches: store.watches(),
-  settings: store.settings(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -197,6 +196,12 @@ async function claimTicket(ticket: Ticket, takeOver = false) {
   if (taken) throw new HttpError(409, `${ticket.identifier} is assigned to ${assignee!.name}`, 'assigned')
 }
 
+/** The model for a session the canvas starts, so a /model in one session, which changes Claude Code's default, does not decide it. */
+function modelArgs(): string[] {
+  const model = store.settings().sessionModel
+  return model ? ['--model', model] : []
+}
+
 async function startTicketSession(ticketId: number, implement: boolean, promptTemplate = config.startPrompt, takeOver = false) {
   const ticket = store.ticket(ticketId)
   if (!ticket) throw new HttpError(404, 'Ticket not found')
@@ -224,7 +229,7 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
     text: claudeCommandLine(
-      { env: [config.sessionEnv], command: config.claudeCmd, args: implement ? [{ quote: implementPrompt(ticketId, promptTemplate) }] : [] },
+      { env: [config.sessionEnv], command: config.claudeCmd, args: [...modelArgs(), ...(implement ? [{ quote: implementPrompt(ticketId, promptTemplate) }] : [])] },
       config.dataDir,
     ),
     keys: ['enter'],
@@ -261,6 +266,7 @@ async function startVerifier(ticketId: number) {
         env: [`SESSION_CANVAS_VERIFY=${ticketId}`],
         command: config.claudeCmd,
         args: [
+          ...modelArgs(),
           '--name',
           { quote: `Verify ${ticket.identifier}` },
           '--append-system-prompt',
@@ -400,7 +406,7 @@ async function startBoss(projectId: number, scoping = false) {
           { quote: `Boss: ${project.name}` },
           '--append-system-prompt',
           { fileContents: promptFile },
-          ...(scoping ? ['--model', config.scopeModel, '--effort', config.scopeEffort, { quote: 'Scope this project now, following your instructions.' }] : []),
+          ...(scoping ? ['--model', config.scopeModel, '--effort', config.scopeEffort, { quote: 'Scope this project now, following your instructions.' }] : modelArgs()),
         ],
       },
       config.dataDir,
@@ -417,7 +423,7 @@ async function startOtherSession() {
   const created = await herdr('workspace.create', { cwd: folder, label: 'Other session', focus: false })
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
-    text: claudeCommandLine({ env: [], command: config.claudeCmd, args: [] }, config.dataDir),
+    text: claudeCommandLine({ env: [], command: config.claudeCmd, args: modelArgs() }, config.dataDir),
     keys: ['enter'],
   })
   return { paneId: created.root_pane.pane_id, path: folder }
@@ -454,6 +460,26 @@ function saveAttachments(list: unknown): string[] {
     fs.writeFileSync(file, bytes)
     return file
   })
+}
+
+/** Records the watch a /steward typed in the sidebar starts, as the "Watch with /steward" button does. */
+function recordTypedWatch(paneId: string, line: string) {
+  const target = stewardTarget(line)
+  const session = sessions.find((item) => item.paneId === paneId)
+  if (target === null || !session || !hasSteward(session.claudeVersion)) return
+  for (const ticket of store.tickets()) {
+    const own = implementers(ticket, sessions)
+    if (!own.includes(session)) continue
+    const pr = ticket.prs.find((item) => {
+      const merge = mergeReadiness(item.url)
+      if (!prIsOpen({ ...item, merge })) return false
+      return target ? item.url === target || item.url.endsWith(`/pull/${target.replace('#', '')}`) : prSession(own, merge?.headBranch) === session
+    })
+    if (!pr) continue
+    store.setWatch(pr.url, session)
+    broadcastBoard()
+    return
+  }
 }
 
 function requirePane(paneId: string) {
@@ -674,13 +700,15 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       pollSessions()
       return started
     }
+    case 'GET settings':
+      return store.settings()
     case 'PATCH settings': {
-      if (typeof body.stewardBot === 'string') {
-        const bot = body.stewardBot.trim().replace(/^[+@]/, '').replace(/\[bot\]$/i, '')
-        if (bot && !/^[a-z0-9][a-z0-9-]*$/i.test(bot)) throw new HttpError(400, 'A bot name has only letters, digits and hyphens, like coderabbitai')
-        store.setSetting('stewardBot', bot)
-      }
-      broadcastBoard()
+      if (typeof body.stewardBot !== 'string' || typeof body.sessionModel !== 'string') throw new HttpError(400, 'Send every setting')
+      const bot = body.stewardBot.trim().replace(/^[+@]/, '').replace(/\[bot\]$/i, '')
+      if (bot && !/^[a-z0-9][a-z0-9-]*$/i.test(bot)) throw new HttpError(400, 'A bot name has only letters, digits and hyphens, like coderabbitai')
+      if (body.sessionModel && !MODELS.some((model) => model.alias === body.sessionModel)) throw new HttpError(400, 'Unknown model')
+      store.setSetting('stewardBot', bot)
+      store.setSetting('sessionModel', body.sessionModel)
       return store.settings()
     }
     case 'POST sessions': {
@@ -703,6 +731,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         if (!mayHaveArrived) for (const file of files) fs.rmSync(file, { force: true })
         throw err
       }
+      recordTypedWatch(target, text)
       return { ok: true }
     }
     case 'POST tickets/:id/steward': {

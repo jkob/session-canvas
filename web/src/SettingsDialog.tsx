@@ -1,19 +1,31 @@
-import { useState } from 'react'
-import type { Settings } from '../../shared'
+import { useEffect, useState } from 'react'
+import { MODELS, type Settings } from '../../shared'
 import { api } from './api'
 import { useEscape } from './useEscape'
 
 /** The canvas's settings: choices that differ between the people and teams who run it. */
-export function SettingsDialog({ settings, onClose }: { settings: Settings; onClose: () => void }) {
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEscape(onClose)
-  const [stewardBot, setStewardBot] = useState(settings.stewardBot)
+  // Loaded on open, and nothing can be saved before that, so a save never writes defaults over a choice.
+  const [loaded, setLoaded] = useState(false)
+  const [stewardBot, setStewardBot] = useState('')
+  const [sessionModel, setSessionModel] = useState('')
+  useEffect(() => {
+    api<Settings>('GET', '/settings')
+      .then((settings) => {
+        setStewardBot(settings.stewardBot)
+        setSessionModel(settings.sessionModel)
+        setLoaded(true)
+      })
+      .catch((err: Error) => setError(err.message))
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const save = () => {
     setBusy(true)
     setError(null)
-    api('PATCH', '/settings', { stewardBot })
+    api('PATCH', '/settings', { stewardBot, sessionModel })
       .then(onClose)
       .catch((err: Error) => setError(err.message))
       .finally(() => setBusy(false))
@@ -32,11 +44,27 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
       >
         <h2>Settings</h2>
         <label>
-          <strong>Review bot for /steward</strong>
-          <input value={stewardBot} onChange={(e) => setStewardBot(e.target.value)} placeholder="None" spellCheck={false} autoFocus />
+          <strong>Model for new sessions</strong>
+          <select disabled={!loaded} value={sessionModel} onChange={(e) => setSessionModel(e.target.value)}>
+            <option value="">Claude Code's default</option>
+            {MODELS.map((model) => (
+              <option key={model.alias} value={model.alias}>
+                {model.label}
+              </option>
+            ))}
+          </select>
           <span className="hint">
-            /steward reads a bot's review comments only when its line names the bot. The canvas adds this one to every /steward it starts, from the "Watch with /steward" button or typed
-            here, for example <code>+coderabbitai</code>. Leave it empty if no bot reviews your pull requests.
+            The model every session the canvas starts runs on: ticket sessions, cruise and its test sessions, project bosses and "+ New session". Switching the model inside a session
+            changes Claude Code's default, so pick one here to keep new sessions, cruise's included, off whatever you last switched to.
+          </span>
+        </label>
+        <label>
+          <strong>Review bot for /steward</strong>
+          <input value={stewardBot} onChange={(e) => setStewardBot(e.target.value)} placeholder="None" spellCheck={false} disabled={!loaded} />
+          <span className="hint">
+            /steward reads a bot's review comments only when its line names the bot. The canvas adds this one, as in <code>+coderabbitai</code>, to every /steward it sends: from the
+            "Watch with /steward" button and when you type /steward in a session's input. Leave it empty if no bot reviews your pull requests. The review status the canvas shows on
+            tickets, and cruise's wait for an approval, still follow CodeRabbit.
           </span>
         </label>
         {error && <p className="error">{error}</p>}
@@ -45,7 +73,7 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={busy || !loaded}>
             Save
           </button>
         </div>
