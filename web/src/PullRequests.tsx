@@ -45,7 +45,7 @@ function Steward({ view, pr, onError }: { view: TicketView; pr: PullRequest; onE
           ? `This session runs an older Claude Code. /steward needs ${STEWARD_MIN_VERSION} or later: restart the session to use it.`
           : watched
             ? '/steward is watching this pull request. Start it again if you stopped it by hand.'
-            : 'Types /steward into the ticket\'s session: it watches the pull request and handles checks, conflicts and review comments, CodeRabbit\'s included, until it is merged.'
+            : 'Types /steward into the ticket\'s session: it watches the pull request and handles checks, conflicts and review comments, also from the review bot named in Settings, until it is merged.'
       }
     >
       {busy ? 'Starting…' : watched ? 'Watching · restart' : 'Watch with /steward'}
