@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, STEWARD_MIN_VERSION, withStewardBot } from '../shared.ts'
 import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
@@ -70,6 +70,7 @@ const board = (): BoardState => ({
   wallDocs: wallDocs(),
   reviewRequests: reviewRequests(),
   watches: store.watches(),
+  settings: store.settings(),
 })
 const broadcastBoard = () => broadcast({ type: 'board', board: board() })
 
@@ -673,13 +674,23 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       pollSessions()
       return started
     }
+    case 'PATCH settings': {
+      if (typeof body.stewardBot === 'string') {
+        const bot = body.stewardBot.trim().replace(/^[+@]/, '').replace(/\[bot\]$/i, '')
+        if (bot && !/^[a-z0-9][a-z0-9-]*$/i.test(bot)) throw new HttpError(400, 'A bot name has only letters, digits and hyphens, like coderabbitai')
+        store.setSetting('stewardBot', bot)
+      }
+      broadcastBoard()
+      return store.settings()
+    }
     case 'POST sessions': {
       const started = await startOtherSession()
       pollSessions()
       return started
     }
     case 'POST sessions/:id/prompt': {
-      const text = typeof body.text === 'string' && body.text.trim() ? body.text : ''
+      const typed = typeof body.text === 'string' && body.text.trim() ? body.text : ''
+      const text = withStewardBot(typed, store.settings().stewardBot)
       const target = requirePane(id)
       if (!text && !body.attachments?.length) throw new HttpError(400, 'Nothing to send')
       const files = saveAttachments(body.attachments)
@@ -706,9 +717,8 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         throw new HttpError(409, `The session runs Claude Code ${author.claudeVersion ?? 'of an unknown version'}, and /steward needs ${STEWARD_MIN_VERSION} or later. Restart the session first.`)
       }
       if (!atPrompt(author)) throw new HttpError(409, 'The session is busy. Start /steward once it has finished its turn.')
-      // /steward reads a bot's comments only when it is named; naming CodeRabbit where it does not review costs nothing.
       try {
-        await herdr('agent.prompt', { target: author.paneId, text: `/steward ${pr.url} +coderabbitai` })
+        await herdr('agent.prompt', { target: author.paneId, text: withStewardBot(`/steward ${pr.url}`, store.settings().stewardBot) })
       } catch (err) {
         const mayHaveArrived = err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply')
         if (!mayHaveArrived) throw err

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Cruise, Edge, Lane, Person, Project, Run, Session, SharedWallEntry, Ticket, WallEntry, Watch } from '../shared.ts'
+import { DEFAULT_SETTINGS, type Cruise, type Edge, type Lane, type Person, type Project, type Run, type Session, type Settings, type SharedWallEntry, type Ticket, type WallEntry, type Watch } from '../shared.ts'
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
@@ -101,6 +101,7 @@ db.exec(`
   );
 `)
 db.exec('create table if not exists watches (url text primary key, terminalId text not null, claudePid integer, sessionId text, startedAt integer not null)')
+db.exec('create table if not exists settings (key text primary key, value text not null)')
 db.exec('create table if not exists head_seen (url text primary key, sha text not null, at integer not null)')
 db.exec('pragma foreign_keys = on')
 
@@ -304,6 +305,13 @@ export const store = {
       if (!linearIds.includes(ticket.linearId)) run('delete from tickets where id = ?', ticket.id)
     }
   },
+
+  settings(): Settings {
+    const saved = Object.fromEntries(all<{ key: string; value: string }>('select key, value from settings').map((row) => [row.key, JSON.parse(row.value)]))
+    return { ...DEFAULT_SETTINGS, ...saved }
+  },
+  setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) =>
+    run('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', key, JSON.stringify(value)),
 
   watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt from watches'),
   /** Records a watch; a session runs one watch at a time, so it replaces any other watch in the same terminal. */

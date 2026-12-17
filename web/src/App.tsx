@@ -8,6 +8,7 @@ import { FocusContext, nodeTypes } from './nodes'
 import { ProjectDialog } from './ProjectDialog'
 import { Search } from './Search'
 import { isSessionKey, isShortcut, openTicketSession, stepSession } from './keys'
+import { SettingsDialog } from './SettingsDialog'
 import { Shortcuts } from './Shortcuts'
 import { SessionList } from './SessionList'
 import { Sidebar } from './Sidebar'
@@ -47,6 +48,7 @@ export function App() {
   const [watched, setWatched] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [focusComposer, setFocusComposer] = useState(false)
 
   useEffect(() => {
@@ -347,6 +349,9 @@ export function App() {
         />
         <div className="topbar-side is-end">
         <UsageMeters usage={board.usage} />
+        <button className="ghost shortcuts-button" onClick={() => setShowSettings(true)} title="Settings" aria-label="Settings">
+          ⚙
+        </button>
         <button className="ghost shortcuts-button" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
           ?
         </button>
@@ -468,6 +473,7 @@ export function App() {
       {dialog && <ProjectDialog project={dialog} defaultRepo={board.defaultRepo} onClose={() => setDialog(null)} />}
       {draft && <DraftDialog ticket={draft} onClose={() => setDraft(null)} />}
       {showShortcuts && <Shortcuts onClose={() => setShowShortcuts(false)} />}
+      {showSettings && <SettingsDialog settings={board.settings} onClose={() => setShowSettings(false)} />}
     </div>
   )
 }

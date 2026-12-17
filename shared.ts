@@ -276,6 +276,27 @@ export interface BoardState {
   wallDocs: Record<number, string>
   reviewRequests: ReviewRequest[]
   watches: Watch[]
+  settings: Settings
+}
+
+/** What the user chose in the Settings dialog. Each setting has a default, so a new one works before anyone opens the dialog. */
+export interface Settings {
+  /** The review bot /steward also reads, by its GitHub name without "[bot]", or '' for none. */
+  stewardBot: string
+}
+
+export const DEFAULT_SETTINGS: Settings = { stewardBot: 'coderabbitai' }
+
+const STEWARD_PLAIN_ARG = /^(low|medium|high|xhigh|max|#?\d+|https?:\/\/\S+)$/i
+
+/**
+ * Returns a /steward line with the review bot named, since /steward reads a bot's comments only when the line names it.
+ * A line that already names a bot, or says anything but an effort level and a pull request, is returned as it is.
+ */
+export function withStewardBot(line: string, bot: string): string {
+  const words = line.trim().split(/\s+/)
+  if (!bot || words[0] !== '/steward' || !words.slice(1).every((word) => STEWARD_PLAIN_ARG.test(word))) return line
+  return `${words.join(' ')} +${bot}`
 }
 
 /** A wall entry as the project's shared wall document keeps it. */
