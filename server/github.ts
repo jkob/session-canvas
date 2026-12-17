@@ -56,12 +56,35 @@ export function readRabbit(url: string, pr: any, now = Date.now()): RabbitReview
   return { verdict: waited > RABBIT_STALL_MS ? 'stalled' : 'waiting', rounds }
 }
 
+const failingChecks = (pr: any): any[] => (pr.statusCheckRollup ?? []).filter((c: any) => FAILED.has(c.conclusion ?? c.state))
+
+let me: Promise<string> | null = null
+/** The GitHub login the sessions post as, asked once. */
+function myLogin(): Promise<string> {
+  me ??= new Promise((resolve) => {
+    execFile('gh', ['api', 'user', '-q', '.login'], { timeout: 20000 }, (err, stdout) => {
+      if (err) me = null
+      resolve(err ? '' : stdout.trim())
+    })
+  })
+  return me
+}
+
+/** Returns when a person last commented on a pull request or reviewed it without approving, or 0. The author and the user do not count, nor does CodeRabbit, whose reviews show in its verdict, nor a comment a tool generated, which starts with an HTML comment. */
+function feedbackAt(pr: any, mine: string): number {
+  const others = [
+    ...(pr.reviews ?? []).filter((r: any) => !['APPROVED', 'DISMISSED'].includes(r.state)).map((r: any) => [r.author?.login, r.submittedAt]),
+    ...(pr.comments ?? []).filter((c: any) => !String(c.body ?? '').trimStart().startsWith('<!--')).map((c: any) => [c.author?.login, c.createdAt]),
+  ].filter(([login]) => login !== pr.author?.login && login !== mine && !RABBIT.test(login ?? ''))
+  return Math.max(0, ...others.map(([, time]) => Date.parse(String(time ?? '')) || 0))
+}
+
 function judge(pr: any, rabbit: RabbitReview | null): MergeReadiness {
   if (pr.state === 'MERGED') return { state: 'merged', reason: 'Merged' }
   if (pr.state === 'CLOSED') return { state: 'closed', reason: 'Closed without merging' }
   if (pr.isDraft) return { state: 'blocked', reason: HUMAN_WAIT.draft }
   const checks: any[] = pr.statusCheckRollup ?? []
-  const failing = checks.filter((c) => FAILED.has(c.conclusion ?? c.state))
+  const failing = failingChecks(pr)
   if (failing.length) return { state: 'blocked', reason: `${failing.length} failing ${failing.length === 1 ? 'check' : 'checks'}` }
   if (pr.reviewDecision === 'CHANGES_REQUESTED') return { state: 'blocked', reason: HUMAN_WAIT.changes }
   if (pr.mergeStateStatus === 'DIRTY') return { state: 'blocked', reason: 'Merge conflicts' }
@@ -94,18 +117,30 @@ function isArchived(repo: string): Promise<boolean> {
   return archived.get(repo)!
 }
 
-function view(url: string): Promise<MergeReadiness | null> {
+async function view(url: string): Promise<MergeReadiness | null> {
+  const mine = await myLogin()
+  // Without it the sessions' own replies would read as someone else's feedback.
+  if (!mine) return null
   return new Promise((resolve) => {
     execFile(
       'gh',
-      ['pr', 'view', url, '--json', 'state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,headRefOid,headRefName,reviews,comments'],
+      ['pr', 'view', url, '--json', 'state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,headRefOid,headRefName,reviews,comments,author'],
       { timeout: 20000, maxBuffer: 32 * 1024 * 1024 },
       (err, stdout) => {
         if (err) return resolve(null)
         try {
           const pr = JSON.parse(stdout)
           const rabbit = readRabbit(url, pr)
-          const verdict = { ...judge(pr, rabbit), headSha: pr.headRefOid, headBranch: pr.headRefName, ...(rabbit && { rabbit }) }
+          const verdict = {
+            ...judge(pr, rabbit),
+            headSha: pr.headRefOid,
+            headBranch: pr.headRefName,
+            ...(rabbit && { rabbit }),
+            // A check that waits for a person's approval is not one a session can fix.
+            failing: failingChecks(pr).filter((c) => (c.conclusion ?? c.state) !== 'ACTION_REQUIRED').length,
+            conflicts: pr.mergeStateStatus === 'DIRTY',
+            feedbackAt: feedbackAt(pr, mine),
+          }
           const open = verdict.state !== 'merged' && verdict.state !== 'closed'
           const repo = repoOf(url)
           if (!open || !repo) return resolve(verdict)
@@ -120,6 +155,13 @@ function view(url: string): Promise<MergeReadiness | null> {
 }
 
 export const mergeReadiness = (url: string) => readiness.get(url)
+
+/** Posts a comment on a pull request as the user. */
+export function comment(url: string, body: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile('gh', ['pr', 'comment', url, '--body', body], { timeout: 20000 }, (err) => (err ? reject(err) : resolve()))
+  })
+}
 
 let requests: ReviewRequest[] = []
 export const reviewRequests = () => requests

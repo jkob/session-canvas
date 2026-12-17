@@ -113,6 +113,8 @@ if (!runColumns.includes('testedSha')) db.exec('alter table runs add column test
 const watchColumns = (db.prepare('pragma table_info(watches)').all() as Array<{ name: string }>).map((c) => c.name)
 if (!watchColumns.includes('claudePid')) db.exec('alter table watches add column claudePid integer')
 if (!watchColumns.includes('sessionId')) db.exec('alter table watches add column sessionId text')
+const watchAdded = { kind: "text not null default 'steward'", rounds: 'integer not null default 0', stuck: 'text', nudgedKey: 'text', nudgedAt: 'integer not null default 0', askedSha: 'text' }
+for (const [name, type] of Object.entries(watchAdded)) if (!watchColumns.includes(name)) db.exec(`alter table watches add column ${name} ${type}`)
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 if (!(db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).some((c) => c.name === 'onlyMine')) db.exec('alter table projects add column onlyMine integer not null default 0')
 const wallColumns = (db.prepare('pragma table_info(wall)').all() as Array<{ name: string }>).map((c) => c.name)
@@ -139,6 +141,8 @@ const toProject = (row: Project): Project => ({ ...row, onlyMine: Boolean(row.on
 type TicketRow = Omit<Ticket, 'prs'> & { prs: string }
 const toTicket = (row: TicketRow): Ticket => ({ ...row, prs: JSON.parse(row.prs) })
 
+/** A watch with what the canvas remembers about its own: the state it last sent the session back for, and the commit it last asked the review bot about. */
+export type WatchRow = Watch & { nudgedKey: string | null; nudgedAt: number; askedSha: string | null }
 type RunRow = Omit<Run, 'report' | 'byCruise'> & { report: string | null; byCruise: number }
 
 export const store = {
@@ -318,13 +322,19 @@ export const store = {
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) =>
     run('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', key, JSON.stringify(value)),
 
-  watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt from watches'),
+  watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt, kind, rounds, stuck from watches'),
+  watchRows: () => all<WatchRow>('select * from watches'),
   /** Records a watch; a session runs one watch at a time, so it replaces any other watch in the same terminal. */
-  setWatch(url: string, session: Pick<Session, 'terminalId' | 'claudePid' | 'sessionId'>) {
+  setWatch(url: string, session: Pick<Session, 'terminalId' | 'claudePid' | 'sessionId'>, kind: Watch['kind'] = 'steward') {
     run('delete from watches where terminalId = ? or url = ?', session.terminalId, url)
-    run('insert into watches (url, terminalId, claudePid, sessionId, startedAt) values (?,?,?,?,?)', url, session.terminalId, session.claudePid, session.sessionId, Date.now())
+    run('insert into watches (url, terminalId, claudePid, sessionId, startedAt, kind) values (?,?,?,?,?,?)', url, session.terminalId, session.claudePid, session.sessionId, Date.now(), kind)
   },
-  endWatches: (terminalId: string) => run('delete from watches where terminalId = ?', terminalId),
+  /** Ends the /steward watch a terminal runs; the canvas's own watch is not the session's to stop. */
+  endWatches: (terminalId: string) => run("delete from watches where terminalId = ? and kind = 'steward'", terminalId),
+  endWatch: (url: string) => run('delete from watches where url = ?', url),
+  watchNudged: (url: string, key: string) => run('update watches set nudgedKey = ?, nudgedAt = ?, rounds = rounds + 1, stuck = null where url = ?', key, Date.now(), url),
+  setWatchStuck: (url: string, stuck: string | null) => run('update watches set stuck = ? where url = ?', stuck, url),
+  setWatchAsked: (url: string, sha: string) => run('update watches set askedSha = ? where url = ?', sha, url),
   /** Returns when the canvas first saw this commit at the head of the pull request, recording now if it is new. */
   headSeenAt(url: string, sha: string, now: number): number {
     const seen = all<{ sha: string; at: number }>('select sha, at from head_seen where url = ?', url)[0]

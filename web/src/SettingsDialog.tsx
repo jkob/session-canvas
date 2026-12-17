@@ -10,11 +10,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [loaded, setLoaded] = useState(false)
   const [stewardBot, setStewardBot] = useState('')
   const [sessionModel, setSessionModel] = useState('')
+  const [watchPrompt, setWatchPrompt] = useState('')
   useEffect(() => {
     api<Settings>('GET', '/settings')
       .then((settings) => {
         setStewardBot(settings.stewardBot)
         setSessionModel(settings.sessionModel)
+        setWatchPrompt(settings.watchPrompt)
         setLoaded(true)
       })
       .catch((err: Error) => setError(err.message))
@@ -25,7 +27,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const save = () => {
     setBusy(true)
     setError(null)
-    api('PATCH', '/settings', { stewardBot, sessionModel })
+    api('PATCH', '/settings', { stewardBot, sessionModel, watchPrompt })
       .then(onClose)
       .catch((err: Error) => setError(err.message))
       .finally(() => setBusy(false))
@@ -60,12 +62,20 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </span>
         </label>
         <label>
-          <strong>Review bot for /steward</strong>
+          <strong>What a watch tells the session</strong>
+          <textarea rows={6} value={watchPrompt} onChange={(e) => setWatchPrompt(e.target.value)} disabled={!loaded} />
+          <span className="hint">
+            When a watched pull request needs work, the canvas types what it found into the session, followed by these instructions. This is where you say how far a session may go on
+            its own: whether it replies on the pull request, and how it pushes. Clear the field to get the standard text back.
+          </span>
+        </label>
+        <label>
+          <strong>Review bot</strong>
           <input value={stewardBot} onChange={(e) => setStewardBot(e.target.value)} placeholder="None" spellCheck={false} disabled={!loaded} />
           <span className="hint">
-            /steward reads a bot's review comments only when its line names the bot. The canvas adds this one, as in <code>+coderabbitai</code>, to every /steward it sends: from the
-            "Watch with /steward" button and when you type /steward in a session's input. Leave it empty if no bot reviews your pull requests. The review status the canvas shows on
-            tickets, and cruise's wait for an approval, still follow CodeRabbit.
+            A watch tells the session to read this bot's review comments too, and the canvas adds it, as in <code>+coderabbitai</code>, to a /steward you type in a session's input.
+            When it is CodeRabbit, a watch also asks it once for a review of a commit it skipped or has not reviewed in 30 minutes. Leave it empty if no bot reviews your pull requests.
+            The review status the canvas shows on tickets, and cruise's wait for an approval, still follow CodeRabbit.
           </span>
         </label>
         {error && <p className="error">{error}</p>}
