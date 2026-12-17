@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, modelLabel, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
 import { BossOverview } from './BossOverview'
 import { api, ApiError } from './api'
 import { loadDraft, saveDraft } from './drafts'
@@ -13,6 +13,7 @@ import { testStage, Verification } from './Verification'
 import { sessionTone, type TicketView } from './status'
 import { ToolCall } from './ToolCall'
 import { isShortcut } from './keys'
+import { ModelPicker } from './ModelPicker'
 import { useCommandMenu } from './CommandMenu'
 
 interface Props {
@@ -632,11 +633,15 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
               >
                 <PaperclipIcon />
               </button>
-              {modelLabel(session) && (
-                <span className="model-note" title="Model and effort of this session's latest reply">
-                  {modelLabel(session)}
-                </span>
-              )}
+              <ModelPicker
+                session={session}
+                disabled={busy || blocked}
+                onPick={async (alias) => {
+                  let sent = false
+                  await call('prompt', { text: `/model ${alias}` }, () => (sent = true))
+                  return sent
+                }}
+              />
               <span className="hint">{blocked ? 'I to answer in the terminal above' : 'Enter to send, Shift+Enter for a new line · Esc to leave · ? for all shortcuts'}</span>
               <span className="spacer" />
               {view && !blocked && !transcript.some((item) => item.role === 'user' && item.kind === 'text') && (
