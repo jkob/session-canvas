@@ -53,7 +53,7 @@ export function App() {
     const onKey = (event: KeyboardEvent) => {
       // Works while typing too, so you can jump between sessions from the input.
       const digit = /^Digit([1-9])$/.exec(event.code)
-      if (digit && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !document.querySelector('.scrim, .search-scrim')) {
+      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && !document.querySelector('.scrim, .search-scrim')) {
         if (openTicketSession(Number(digit[1]) - 1)) {
           event.preventDefault()
           setFocusComposer(true)

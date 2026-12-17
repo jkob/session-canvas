@@ -22,6 +22,9 @@ export function stepSession(step: 1 | -1) {
   openRow(rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + step))])
 }
 
+/** How the Option key is written here: Option on a Mac, Alt elsewhere. */
+export const ALT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌥' : 'Alt+'
+
 /** Opens the ticket session at this place in the left list, counting from 0; returns false when there is none. */
 export function openTicketSession(index: number): boolean {
   const row = sessionRows('.ticket-sessions')[index]
