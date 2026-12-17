@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MODELS, modelLabel, type Session } from '../../shared'
+import { MODEL_DEFAULT_NOTE, MODELS, modelLabel, type Session } from '../../shared'
 
 /** Shows the session's model and switches it: picking one sends `/model <alias>` to the session. */
 export function ModelPicker({ session, disabled, onPick }: { session: Session; disabled: boolean; onPick: (alias: string) => Promise<boolean> }) {
@@ -19,7 +19,7 @@ export function ModelPicker({ session, disabled, onPick }: { session: Session; d
 
   const pick = async (model: (typeof MODELS)[number]) => {
     setOpen(false)
-    if (await onPick(model.alias)) setPicked({ paneId: session.paneId, from: session.model, label: model.label })
+    if ((await onPick(model.alias)) && !session.model?.includes(model.alias)) setPicked({ paneId: session.paneId, from: session.model, label: model.label })
   }
 
   return (
@@ -51,7 +51,7 @@ export function ModelPicker({ session, disabled, onPick }: { session: Session; d
               <span>{session.model?.includes(model.alias) && !pending ? 'Current' : model.note}</span>
             </li>
           ))}
-          <li className="model-menu-note">Also becomes the default for new sessions.</li>
+          <li className="model-menu-note">{MODEL_DEFAULT_NOTE} Settings can pin the canvas's own.</li>
         </ul>
       )}
     </span>
