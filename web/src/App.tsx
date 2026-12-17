@@ -7,7 +7,7 @@ import { api, useLive } from './api'
 import { FocusContext, nodeTypes } from './nodes'
 import { ProjectDialog } from './ProjectDialog'
 import { Search } from './Search'
-import { isShortcut, openTicketSession, stepSession } from './keys'
+import { isSessionKey, isShortcut, openTicketSession, stepSession } from './keys'
 import { Shortcuts } from './Shortcuts'
 import { SessionList } from './SessionList'
 import { Sidebar } from './Sidebar'
@@ -53,7 +53,7 @@ export function App() {
     const onKey = (event: KeyboardEvent) => {
       // Works while typing too, so you can jump between sessions from the input.
       const digit = /^Digit([1-9])$/.exec(event.code)
-      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && !document.querySelector('.scrim, .search-scrim')) {
+      if (digit && isSessionKey(event) && !document.querySelector('.scrim, .search-scrim')) {
         if (openTicketSession(Number(digit[1]) - 1)) {
           event.preventDefault()
           setFocusComposer(true)
