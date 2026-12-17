@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { PullRequest } from '../../shared'
-import { atPrompt, hasSteward, prIsOpen, prSession, STEWARD_MIN_VERSION } from '../../shared'
+import { prIsOpen, prSession, WATCH_MAX_ROUNDS } from '../../shared'
 import { api } from './api'
 import { GitHubIcon, MergeBadge } from './icons'
 import type { TicketView } from './status'
@@ -22,33 +22,31 @@ function Row({ pr, identifier }: { pr: PullRequest; identifier: string }) {
   )
 }
 
-/** Starts or restarts a /steward watch on an open pull request in the ticket's session; /steward only starts from a line the user types, so this runs on their tap. */
-function Steward({ view, pr, onError }: { view: TicketView; pr: PullRequest; onError: (message: string | null) => void }) {
+/** Starts or stops the canvas's watch on an open pull request, in the ticket's session. */
+function WatchToggle({ view, pr, onError }: { view: TicketView; pr: PullRequest; onError: (message: string | null) => void }) {
   const [busy, setBusy] = useState(false)
   const session = prSession(view.sessions.filter((s) => s.verifierTicketId === null), pr.merge?.headBranch)
   if (!prIsOpen(pr) || !session) return null
-  const watched = view.watchedPrs.includes(pr.url)
-  const able = hasSteward(session.claudeVersion)
-  const start = () => {
+  const watch = view.watches.find((item) => item.url === pr.url)
+  const on = watch?.kind === 'canvas'
+  const toggle = () => {
     setBusy(true)
-    api('POST', `/tickets/${view.ticket.id}/steward`, { url: pr.url })
+    api('POST', `/tickets/${view.ticket.id}/watch`, { url: pr.url, on: !on })
       .then(() => onError(null), (err) => onError(err.message))
       .finally(() => setBusy(false))
   }
   return (
     <button
-      className={watched ? 'ghost steward' : 'steward'}
-      disabled={busy || !able || !atPrompt(session)}
-      onClick={start}
+      className={on ? 'ghost watch-toggle' : 'watch-toggle'}
+      disabled={busy}
+      onClick={toggle}
       title={
-        !able
-          ? `This session runs an older Claude Code. /steward needs ${STEWARD_MIN_VERSION} or later: restart the session to use it.`
-          : watched
-            ? '/steward is watching this pull request. Start it again if you stopped it by hand.'
-            : 'Types /steward into the ticket\'s session: it watches the pull request and handles checks, conflicts and review comments, also from the review bot named in Settings, until it is merged.'
+        on
+          ? `The canvas is watching this pull request and has sent the session back to it ${watch.rounds} of at most ${WATCH_MAX_ROUNDS} times. Stop and start the watch to begin counting again.`
+          : `The canvas watches the pull request. When a check fails, a review asks for changes, a comment arrives, the branch conflicts or a commit is left unpushed, it sends the session back to fix, reply and push, and it asks you only for decisions.${watch ? ' It takes over from the /steward that watches now.' : ''}`
       }
     >
-      {busy ? 'Starting…' : watched ? 'Watching · restart' : 'Watch with /steward'}
+      {on ? 'Watching · stop' : 'Watch'}
     </button>
   )
 }
@@ -68,7 +66,7 @@ export function PullRequests({ view }: { view: TicketView }) {
       {visible.map((pr) => (
         <div key={pr.url} className="pr-line">
           <Row pr={pr} identifier={ticket.identifier} />
-          <Steward view={view} pr={pr} onError={setError} />
+          <WatchToggle view={view} pr={pr} onError={setError} />
         </div>
       ))}
       {error && <p className="error pr-error">{error}</p>}

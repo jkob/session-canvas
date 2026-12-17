@@ -58,6 +58,10 @@ export interface MergeReadiness {
   headSha?: string
   headBranch?: string
   rabbit?: RabbitReview
+  /** What a watch acts on: failing checks, conflicts with the base branch, and when someone other than the author last commented or asked for changes. */
+  failing?: number
+  conflicts?: boolean
+  feedbackAt?: number
 }
 
 /** Where CodeRabbit's review of the latest commit stands. */
@@ -66,14 +70,21 @@ export interface RabbitReview {
   rounds: number
 }
 
-/** A /steward watch the user started on a pull request, in this Claude process and conversation. */
+/** A watch on a pull request: the canvas's own, which sends the session back to it when it needs work, or a /steward the user typed, in that Claude process and conversation. */
 export interface Watch {
   url: string
   terminalId: string
   claudePid: number | null
   sessionId: string | null
   startedAt: number
+  kind: 'canvas' | 'steward'
+  /** How many times the canvas has sent the session back to the pull request. */
+  rounds: number
+  /** Why a canvas watch came back to the user, or null while it has nothing for them. */
+  stuck: string | null
 }
+
+export const WATCH_MAX_ROUNDS = 8
 
 export const STEWARD_MIN_VERSION = '2.1.330'
 export const STEWARD_WATCH_MS = 7 * 24 * 60 * 60 * 1000
@@ -85,11 +96,11 @@ export const atPrompt = (session: Session) => session.status === 'idle' || sessi
 export const prSession = (own: Session[], headBranch: string | undefined) =>
   own.find((s) => s.gitBranch && s.gitBranch === headBranch) ?? (own.length === 1 ? own[0] : undefined)
 
-/** True while a /steward watch still runs: same Claude process and conversation (a restart or /clear ends it), and younger than the seven days /steward watches for. */
+/** True while a watch still runs: the canvas's own as long as its session is open, a /steward in the same Claude process and conversation for seven days. */
 export const watchRuns = (watch: Watch, session: Session, now = Date.now()) =>
-  watch.claudePid !== null &&
   watch.terminalId === session.terminalId &&
-  watch.claudePid === session.claudePid && watch.sessionId === session.sessionId && now - watch.startedAt < STEWARD_WATCH_MS
+  (watch.kind === 'canvas' ||
+    (watch.claudePid !== null && watch.claudePid === session.claudePid && watch.sessionId === session.sessionId && now - watch.startedAt < STEWARD_WATCH_MS))
 
 /** True when a Claude Code version has /steward. */
 export function hasSteward(version: string | null): boolean {
@@ -101,7 +112,7 @@ export function hasSteward(version: string | null): boolean {
 
 export const RABBIT_MAX_ROUNDS = 8
 
-/** Why a pull request waits on a person, which /steward cannot clear. */
+/** Why a pull request waits on a person, which a watch cannot clear. */
 export const HUMAN_WAIT = {
   draft: 'Draft',
   changes: 'Changes requested',
@@ -282,11 +293,16 @@ export interface BoardState {
 export interface Settings {
   /** The model alias the canvas starts sessions on, or '' for Claude Code's own default. */
   sessionModel: string
-  /** The review bot /steward also reads, by its GitHub name without "[bot]", or '' for none. */
+  /** The review bot a watch also reads, by its GitHub name without "[bot]", or '' for none. */
   stewardBot: string
+  /** What a watch tells the session to do when its pull request needs work. */
+  watchPrompt: string
 }
 
-export const DEFAULT_SETTINGS: Settings = { sessionModel: '', stewardBot: 'coderabbitai' }
+export const DEFAULT_WATCH_PROMPT =
+  'Look at each point and decide what it needs. Fix what is worth fixing. Where you disagree with a review comment, reply to it on the pull request and say why. When a decision is really mine, ask me with the AskUserQuestion tool and wait for my answer. Commit what you change and push it to the pull request\'s branch, running the review first if the push gate asks for one. Never merge. End your turn with one line on what you did.'
+
+export const DEFAULT_SETTINGS: Settings = { sessionModel: '', stewardBot: 'coderabbitai', watchPrompt: DEFAULT_WATCH_PROMPT }
 
 const STEWARD_PLAIN_ARG = /^(low|medium|high|xhigh|max|#?\d+|https?:\/\/\S+)$/i
 
