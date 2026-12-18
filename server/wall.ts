@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
-import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
+import { mentionsIdentifier, sessionMatchesTicket } from '../shared.ts'
 import { store } from './db.ts'
 import { day, WALL_STYLE } from './sharedwall.ts'
 import { shellPath } from './platform.ts'
@@ -16,11 +16,11 @@ export function ticketForFolder(cwd: string, sessions: Session[]): Ticket | null
   )
 }
 
-/** Returns the wall entries that are shared with sessions: live decisions and reminders up to the limit, plus open questions. */
+/** Returns the wall entries that are shared with sessions: every live decision and reminder, plus open questions. */
 export function sharedEntries(projectId: number) {
   const mine = store.wall().filter((entry) => entry.projectId === projectId)
   return {
-    settled: mine.filter((entry) => entry.status === 'active').slice(0, WALL_SHARE_LIMIT),
+    settled: mine.filter((entry) => entry.status === 'active'),
     open: mine.filter((entry) => entry.status === 'open'),
   }
 }

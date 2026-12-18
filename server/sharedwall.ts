@@ -12,9 +12,10 @@ const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
 /** The longest text a wall entry may hold, applied where entries are written, published and read back. */
 export const WALL_LIMITS = { question: 2000, answer: 2000, why: 1000, name: 80 }
 const LIMITS = WALL_LIMITS
-/** How long a session may make what it posts to the wall, since every session on the project reads every entry. */
-export const WALL_NOTE = { text: 200, why: 120 }
-export const WALL_STYLE = `Write it the way a colleague would on a sticky note: one plain sentence of at most ${WALL_NOTE.text} characters, and a reason of at most ${WALL_NOTE.why}. Every session on the project reads every entry, so give only the fact or the rule. Commands, addresses, keys and background belong in a comment on the Linear ticket or a file in the repo, and the entry says where to find them.`
+/** Returns a wall text trimmed and cut to its limit, or null when there is none. */
+export const wallText = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
+/** How a session should write what it posts to the wall, since every session on the project reads every entry. */
+export const WALL_STYLE = `Write it like a note to a colleague, as short as it can be. Keep what a session needs on every task: the rule, and the few values it will use. Leave out how you found it, what it replaces and anything needed only once: put that in a comment on the Linear ticket or a file in the repo, and say where it is. Write out a full command only when the command is the point of the entry. Several related points may share one entry.`
 const docs = new Map<number, string>()
 const pending = new Map<number, ReturnType<typeof setTimeout>>()
 
