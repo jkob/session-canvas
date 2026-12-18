@@ -118,6 +118,7 @@ for (const [name, type] of Object.entries(watchAdded)) if (!watchColumns.include
 if (!ticketColumns.includes('prs')) db.exec("alter table tickets add column prs text not null default '[]'")
 if (!(db.prepare('pragma table_info(projects)').all() as Array<{ name: string }>).some((c) => c.name === 'onlyMine')) db.exec('alter table projects add column onlyMine integer not null default 0')
 const wallColumns = (db.prepare('pragma table_info(wall)').all() as Array<{ name: string }>).map((c) => c.name)
+if (!wallColumns.includes('replaces')) db.exec('alter table wall add column replaces text')
 if (!wallColumns.includes('sharedId')) {
   db.exec('alter table wall add column sharedId text; alter table wall add column authorId text; alter table wall add column authorName text')
   db.exec('alter table wall add column arrivedAt integer not null default 0; update wall set arrivedAt = updatedAt')
@@ -188,14 +189,14 @@ export const store = {
   wall: () => all<WallEntry>('select * from wall order by updatedAt desc'),
   wallEntry: (id: number): WallEntry | undefined => all<WallEntry>('select * from wall where id = ?', id)[0],
   addWallEntry(
-    entry: Omit<WallEntry, 'id' | 'createdAt' | 'updatedAt' | 'arrivedAt' | 'sharedId' | 'authorId' | 'authorName'> & Partial<Pick<WallEntry, 'sharedId' | 'authorId' | 'authorName'>>,
+    entry: Omit<WallEntry, 'id' | 'createdAt' | 'updatedAt' | 'arrivedAt' | 'sharedId' | 'authorId' | 'authorName' | 'replaces'> & Partial<Pick<WallEntry, 'sharedId' | 'authorId' | 'authorName' | 'replaces'>>,
     at = Date.now(),
   ): WallEntry {
     const { lastInsertRowid } = run(
-      `insert into wall (projectId, kind, question, answer, why, status, source, replacedBy, createdAt, updatedAt, arrivedAt, sharedId, authorId, authorName)
-       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `insert into wall (projectId, kind, question, answer, why, status, source, replacedBy, createdAt, updatedAt, arrivedAt, sharedId, authorId, authorName, replaces)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       entry.projectId, entry.kind, entry.question, entry.answer, entry.why, entry.status, entry.source, entry.replacedBy, at, at, Date.now(),
-      entry.sharedId ?? null, entry.authorId ?? null, entry.authorName ?? null,
+      entry.sharedId ?? null, entry.authorId ?? null, entry.authorName ?? null, entry.replaces ?? null,
     )
     return store.wallEntry(Number(lastInsertRowid))!
   },

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Project, WallEntry } from '../../shared'
+import { wallReplaces } from '../../shared'
 import { api } from './api'
 import { useEscape } from './useEscape'
 
@@ -21,6 +22,7 @@ export function WallDialog({ project, entry, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const isDecision = kind === 'decision'
   const suggestion = existing?.status === 'proposed'
+  const merges = suggestion && existing ? wallReplaces(existing).length : 0
   const replacing = existing?.status === 'active' && Boolean(existing.answer) && answer.trim() !== existing.answer
 
   const run = async (request: Promise<unknown>) => {
@@ -55,7 +57,7 @@ export function WallDialog({ project, entry, onClose }: Props) {
         <h2>{title}</h2>
         <p className="hint">On the wall of {project.name}. Shared with every session on this project.</p>
 
-        {suggestion && (
+        {suggestion && !merges && (
           <label className="inline">
             <input type="checkbox" checked={isDecision} onChange={(e) => setKind(e.target.checked ? 'decision' : 'reminder')} />
             Record it as a decision with a question
@@ -80,6 +82,7 @@ export function WallDialog({ project, entry, onClose }: Props) {
           />
           {isDecision && !existing && <span className="hint">Leave empty to post it as an open question.</span>}
           {replacing && <span className="hint">Saving replaces the current answer. The old one is kept under "replaced answers".</span>}
+          {merges > 0 && <span className="hint">Adding this removes the {merges === 1 ? 'reminder' : `${merges} reminders`} it replaces, listed on its card on the wall.</span>}
         </label>
         <label>
           Why <span className="hint">optional, one line</span>

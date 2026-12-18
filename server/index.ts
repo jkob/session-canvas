@@ -5,8 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, DEFAULT_WATCH_PROMPT, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, stewardTarget, watchRuns, withStewardBot } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, DEFAULT_WATCH_PROMPT, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, stewardTarget, wallReplaces, watchRuns, withStewardBot } from '../shared.ts'
 import { watchMessage, watchStep, type Local } from './watch.ts'
+import { tidyListedAt, tidyMessage } from './tidy.ts'
 import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
 import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
@@ -576,6 +577,8 @@ function recordTypedWatch(session: Session | undefined, line: string) {
   }
 }
 
+const tidyStartedAt = new Map<number, number>()
+
 function requirePane(paneId: string) {
   if (!sessions.some((session) => session.paneId === paneId)) throw new HttpError(404, 'Session not found')
   return paneId
@@ -617,6 +620,24 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return { ok: true }
     }
     case 'POST wall/:id': {
+      if (id === 'merge') {
+        const project = store.project(Number(body.project))
+        if (!project || !sessions.some((s) => s.bossProjectId === project.id)) throw new HttpError(403, 'Only a running project boss can suggest a merge')
+        const answer = wallText(body.text, WALL_LIMITS.answer)
+        const ids: number[] = Array.isArray(body.replaces) ? [...new Set<number>(body.replaces.map(Number))] : []
+        if (!answer || !ids.length) throw new HttpError(400, 'A merge needs the new text and --replaces with the numbers of the entries it replaces')
+        const pending = store.wall().filter((other) => other.projectId === project.id && other.status === 'proposed').flatMap(wallReplaces)
+        for (const replaced of ids) {
+          const entry = store.wallEntry(replaced)
+          if (!entry || entry.projectId !== project.id || entry.status !== 'active') throw new HttpError(400, `There is no live entry ${replaced} on this wall`)
+          if (entry.kind !== 'reminder') throw new HttpError(400, `Entry ${replaced} is a decision. Only reminders are merged; post a conflict between decisions as a question.`)
+          if (pending.includes(replaced)) throw new HttpError(400, `Entry ${replaced} is already in a suggestion that waits for the user. Put each entry in one suggestion only.`)
+          if (entry.arrivedAt > tidyListedAt(project.id)) throw new HttpError(409, `Entry ${replaced} changed after the list you read was written. Leave it out, or ask the user to tidy again.`)
+        }
+        store.addWallEntry({ projectId: project.id, kind: 'reminder', question: null, answer, why: wallText(body.why, WALL_LIMITS.why), status: 'proposed', source: 'Project boss', replacedBy: null, replaces: JSON.stringify(ids) })
+        broadcastBoard()
+        return { ok: true, posted: 'suggestion' }
+      }
       if (id === 'decide' || id === 'remind') {
         const project = store.project(Number(body.project))
         if (!project || !sessions.some((s) => s.bossProjectId === project.id)) throw new HttpError(403, 'Only a running project boss can write to the wall directly')
@@ -656,13 +677,22 @@ async function route(method: string, path: string, query: URLSearchParams, body:
         answer: text(body.answer, entry.answer, WALL_LIMITS.answer),
         why: text(body.why, entry.why, WALL_LIMITS.why),
       }
+      // Only reminders are merged, so a suggestion that replaces some stays a reminder.
+      if (entry.status === 'proposed' && wallReplaces(entry).length) next.question = null
       if (next.question && entry.kind === 'reminder' && entry.status === 'proposed') next.kind = 'decision'
       if (next.kind === 'decision' ? !next.question : !next.answer) throw new HttpError(400, 'Write the text first')
+      // A tidying suggestion replaces reminders as they were when it was written: one that has changed since may say something it leaves out, and one that is gone was dealt with another way.
+      const replaces = entry.status === 'proposed' ? wallReplaces(entry) : []
+      const replaced = replaces.flatMap((other) => store.wallEntry(other) ?? []).filter((other) => other.status === 'active')
+      if (replaced.length < replaces.length) throw new HttpError(409, 'A reminder this would replace is no longer on the wall. Dismiss the suggestion and tidy the wall again.')
+      const changed = replaced.find((other) => other.arrivedAt > entry.createdAt)
+      if (changed) throw new HttpError(409, `"${(changed.answer ?? '').slice(0, 80)}" changed after this was suggested. Dismiss the suggestion and tidy the wall again.`)
       if (entry.status === 'active' && entry.answer && next.answer && next.answer !== entry.answer) {
         const old = store.addWallEntry({ ...entry, status: 'superseded', replacedBy: entry.id, sharedId: null }, entry.updatedAt)
         if (!old) throw new HttpError(500, 'Could not keep the earlier answer')
       }
       store.updateWallEntry(entry.id, { ...next, status: next.answer ? 'active' : 'open', ...author() })
+      if (next.answer) for (const other of replaced) store.deleteWallEntry(other.id, author())
       broadcastBoard()
       shareSoon(entry.projectId, broadcastBoard)
       return { ok: true }
@@ -767,6 +797,26 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       store.deletePlan(Number(id))
       broadcastBoard()
       return { ok: true }
+    case 'POST projects/:id/tidy': {
+      const project = store.project(Number(id))
+      if (!project) throw new HttpError(404, 'Project not found')
+      const boss = sessions.find((session) => session.bossProjectId === project.id)
+      if (!boss) throw new HttpError(409, 'Start the project boss first: it reads the whole wall and suggests what to merge.')
+      if (!atPrompt(boss)) throw new HttpError(409, 'The project boss is busy. Tidy the wall once it has finished its turn.')
+      // The session list is a second behind, so a second tap could reach the boss before it shows as busy.
+      if (Date.now() - (tidyStartedAt.get(project.id) ?? 0) < 15 * 1000) throw new HttpError(409, 'The project boss was just asked to tidy this wall')
+      // A new pass starts from the wall as it is now, so the suggestions of an earlier pass would overlap with its own.
+      for (const old of store.wall()) if (old.projectId === project.id && old.status === 'proposed' && wallReplaces(old).length) store.deleteWallEntry(old.id, author())
+      const text = tidyMessage(project)
+      if (!text) throw new HttpError(409, 'The wall has no reminders to tidy')
+      tidyStartedAt.set(project.id, Date.now())
+      broadcastBoard()
+      await herdr('agent.prompt', { target: boss.paneId, text }).catch((err) => {
+        tidyStartedAt.delete(project.id)
+        throw err
+      })
+      return { ok: true }
+    }
     case 'POST projects/:id/boss': {
       const started = await startBoss(Number(id))
       pollSessions()
