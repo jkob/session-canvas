@@ -416,6 +416,8 @@ button.watch-toggle { flex: none; font-size: 12px; padding: 3px 10px; white-spac
 .wall-entry strong { font-weight: 600; line-height: 1.35; }
 .wall-answer { font-size: 13px; line-height: 1.4; }
 .wall-why, .wall-source { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.wall-replaces { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.wall-replaces ul { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
 .wall-entry.is-superseded { cursor: default; opacity: 0.6; }
 .wall-entry.is-superseded .wall-answer { text-decoration: line-through; }
 .wall-open .wall-card { display: flex; flex-direction: column; gap: 5px; padding: 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 3px 0 0 var(--accent); border-radius: 0 10px 10px 0; }

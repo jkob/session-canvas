@@ -39,14 +39,21 @@ try {
       body: JSON.stringify({ cwd: process.cwd(), project, text, why }),
     })
     console.log(result.error ? `Not posted: ${result.error}` : `Posted your ${result.posted} to the wall. The user will see it on the canvas.`)
-  } else if (command === 'decide' || command === 'remind') {
+  } else if (command === 'decide' || command === 'remind' || command === 'merge') {
     const flag = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined)
-    const firstFlag = rest.findIndex((word) => word === '--answer' || word === '--why')
+    // Numbers may come as "3,5", "3, 5" or "[3] [5]": take every word up to the next flag.
+    const numbers = (name) => {
+      if (!rest.includes(name)) return undefined
+      const words = rest.slice(rest.indexOf(name) + 1)
+      const end = words.findIndex((word) => word.startsWith('--'))
+      return (end < 0 ? words : words.slice(0, end)).join(' ').split(/[^0-9]+/).filter(Boolean).map(Number)
+    }
+    const firstFlag = rest.findIndex((word) => ['--answer', '--why', '--replaces'].includes(word))
     const text = (firstFlag >= 0 ? rest.slice(0, firstFlag) : rest).join(' ')
     const result = await call(`/api/wall/${command}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, text, answer: flag('--answer'), why: flag('--why') }),
+      body: JSON.stringify({ project, text, answer: flag('--answer'), why: flag('--why'), replaces: numbers('--replaces') }),
     })
     console.log(result.error ? `Not posted: ${result.error}` : `The ${result.posted} is on the wall.`)
   } else if (command === 'plan' || command === 'plan-created') {

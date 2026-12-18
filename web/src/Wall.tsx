@@ -1,6 +1,7 @@
 import { type Node, type NodeProps } from '@xyflow/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Person, Project, WallEntry } from '../../shared'
+import { wallReplaces } from '../../shared'
 import { api } from './api'
 
 const COLUMN = 312
@@ -43,6 +44,7 @@ function Entry({ entry, me, onEdit }: { entry: WallEntry; me: Person | null; onE
 export function Wall({ data }: NodeProps<WallNode>) {
   const { entries, me, onEdit, onError } = data
   const [showOld, setShowOld] = useState(false)
+  const [tidying, setTidying] = useState(false)
   const [columns, setColumns] = useState(1)
   const flow = useRef<HTMLDivElement>(null)
 
@@ -73,6 +75,19 @@ export function Wall({ data }: NodeProps<WallNode>) {
           </a>
         )}
         <span className="spacer" />
+        {reminders.length > 0 && (
+          <button
+            className="ghost"
+            disabled={tidying}
+            title="Asks the project boss to read the whole wall and suggest merged, shorter reminders and point out conflicts. Nothing on the wall changes until you confirm a suggestion; suggestions from an earlier tidy that you have not confirmed are dropped."
+            onClick={() => {
+              setTidying(true)
+              api('POST', `/projects/${data.project.id}/tidy`).catch(onError).finally(() => setTidying(false))
+            }}
+          >
+            Tidy
+          </button>
+        )}
         <button className="ghost" onClick={() => onEdit({ kind: 'decision' })}>
           + Decision
         </button>
@@ -109,20 +124,39 @@ export function Wall({ data }: NodeProps<WallNode>) {
       {proposed.length > 0 && (
         <section className="wall-open">
           <h4>Suggested by sessions</h4>
-          {proposed.map((entry) => (
+          {proposed.map((entry) => {
+            const wanted = wallReplaces(entry)
+            const replaces = wanted.flatMap((id) => active.find((other) => other.id === id) ?? [])
+            const gone = wanted.length - replaces.length
+            return (
             <div key={entry.id} className="wall-card" data-wall-entry={entry.id}>
               <strong>{entry.answer}</strong>
               {entry.why && <span className="wall-why">Why: {entry.why}</span>}
               {fromSession(entry)}
+              {replaces.length > 0 && (
+                <div className="wall-replaces">
+                  <span>Replaces {replaces.length === 1 ? 'this reminder' : `these ${replaces.length} reminders`}:</span>
+                  <ul>
+                    {replaces.map((other) => (
+                      <li key={other.id}>
+                        {other.answer}
+                        {other.authorId && me && other.authorId !== me.id && <em> (by {other.authorName})</em>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {gone > 0 && <span className="wall-replaces">{gone === 1 ? 'A reminder' : `${gone} reminders`} it would replace {gone === 1 ? 'is' : 'are'} no longer on the wall, so it cannot be confirmed. Dismiss it and tidy again.</span>}
               <div className="wall-actions">
                 <button className="primary" onClick={() => api('PATCH', `/wall/${entry.id}`, {}).catch(onError)}>
-                  Add to wall
+                  {wanted.length ? 'Replace' : 'Add to wall'}
                 </button>
                 <button onClick={() => onEdit(entry)}>Edit</button>
                 <button onClick={() => api('DELETE', `/wall/${entry.id}`).catch(onError)}>Dismiss</button>
               </div>
             </div>
-          ))}
+            )
+          })}
         </section>
       )}
 

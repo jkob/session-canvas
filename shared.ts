@@ -187,6 +187,18 @@ export interface WallEntry {
   /** Who last decided or wrote the entry. */
   authorId: string | null
   authorName: string | null
+  /** On an entry that came from tidying the wall: the IDs of the reminders it replaces, or replaced once confirmed, as a JSON list. */
+  replaces: string | null
+}
+
+/** The IDs of the reminders a tidying suggestion would replace. */
+export function wallReplaces(entry: Pick<WallEntry, 'replaces'>): number[] {
+  try {
+    const ids = JSON.parse(entry.replaces ?? '[]')
+    return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id)) : []
+  } catch {
+    return []
+  }
 }
 
 export interface Cruise {
