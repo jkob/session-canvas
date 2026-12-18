@@ -421,7 +421,6 @@ button.watch-toggle { flex: none; font-size: 12px; padding: 3px 10px; white-spac
 .wall-open .wall-card { display: flex; flex-direction: column; gap: 5px; padding: 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 3px 0 0 var(--accent); border-radius: 0 10px 10px 0; }
 .wall-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .wall-actions button { padding: 4px 10px; font-size: 13px; }
-.wall-note { font-size: 12px; margin: 0; }
 .wall-old-toggle { align-self: flex-start; font-size: 12px; }
 .count.questions { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .dialog label.inline { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }

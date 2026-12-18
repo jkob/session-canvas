@@ -232,8 +232,6 @@ export const openHeads = (prs: Array<{ status: string; merge?: MergeReadiness }>
 export const testIsStale = (run: Pick<Run, 'stage' | 'testedSha'> | null | undefined, heads: string[]) =>
   run?.stage === 'verified' && heads.length > 0 && !(run.testedSha && heads.includes(run.testedSha))
 
-export const WALL_SHARE_LIMIT = 15
-
 export interface SlashCommand {
   name: string
   description: string

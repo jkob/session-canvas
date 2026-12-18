@@ -1,7 +1,6 @@
 import { type Node, type NodeProps } from '@xyflow/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Person, Project, WallEntry } from '../../shared'
-import { WALL_SHARE_LIMIT } from '../../shared'
 import { api } from './api'
 
 const COLUMN = 312
@@ -142,12 +141,6 @@ export function Wall({ data }: NodeProps<WallNode>) {
             <Entry key={entry.id} entry={entry} me={me} onEdit={() => onEdit(entry)} />
           ))}
         </section>
-      )}
-
-      {active.length > WALL_SHARE_LIMIT && (
-        <p className="warn wall-note">
-          Sessions only get the {WALL_SHARE_LIMIT} most recently changed entries. {active.length - WALL_SHARE_LIMIT} older ones are not shared.
-        </p>
       )}
       {replaced.length > 0 && (
         <section>
