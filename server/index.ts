@@ -16,7 +16,7 @@ import { slashCommands } from './commands.ts'
 import { claudeCommandLine, focusTerminalApp } from './platform.ts'
 import { claimIssue, fetchIssueDetail, layoutProject, myActiveProjects, syncProject, viewer } from './linear.ts'
 import { listSessions, transcriptPath } from './sessions.ts'
-import { shareSoon, syncSharedWall, WALL_LIMITS, wallDocs } from './sharedwall.ts'
+import { shareSoon, syncSharedWall, WALL_LIMITS, WALL_NOTE, WALL_STYLE, wallDocs } from './sharedwall.ts'
 import { readFrom } from './transcript.ts'
 import { makeRoomForPlans, parsePlan, plans, scopingPrompt } from './plan.ts'
 import { closeLeftoverChecks, currentUsage, isUsageProbe, refreshUsage } from './usage.ts'
@@ -576,6 +576,15 @@ function recordTypedWatch(session: Session | undefined, line: string) {
   }
 }
 
+/** Returns a text a session posts to the wall, refusing one longer than a note: cutting it would post half a sentence, and the session can shorten it. */
+function note(value: unknown, max: number, what: string): string | null {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (text.length > max) {
+    throw new HttpError(400, `The ${what} is ${text.length} characters and the wall takes ${max}. ${WALL_STYLE}`)
+  }
+  return text || null
+}
+
 function requirePane(paneId: string) {
   if (!sessions.some((session) => session.paneId === paneId)) throw new HttpError(404, 'Session not found')
   return paneId
@@ -620,10 +629,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       if (id === 'decide' || id === 'remind') {
         const project = store.project(Number(body.project))
         if (!project || !sessions.some((s) => s.bossProjectId === project.id)) throw new HttpError(403, 'Only a running project boss can write to the wall directly')
-        const words = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
-        const [question, answer] = id === 'decide' ? [words(body.text, WALL_LIMITS.question), words(body.answer, WALL_LIMITS.answer)] : [null, words(body.text, WALL_LIMITS.answer)]
+        const [question, answer] = id === 'decide' ? [note(body.text, WALL_NOTE.text, 'question'), note(body.answer, WALL_NOTE.text, 'answer')] : [null, note(body.text, WALL_NOTE.text, 'text')]
         if (!answer || (id === 'decide' && !question)) throw new HttpError(400, id === 'decide' ? 'A decision needs a question and an --answer' : 'Nothing to post')
-        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: words(body.why, WALL_LIMITS.why), status: 'active', source: 'Project boss', replacedBy: null, ...author() })
+        store.addWallEntry({ projectId: project.id, kind: id === 'decide' ? 'decision' : 'reminder', question, answer, why: note(body.why, WALL_NOTE.why, 'reason'), status: 'active', source: 'Project boss', replacedBy: null, ...author() })
         broadcastBoard()
         shareSoon(project.id, broadcastBoard)
         return { ok: true, posted: id === 'decide' ? 'decision' : 'reminder' }
@@ -632,9 +640,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       const target = wallProject(body.project, body.cwd)
       if (!target) throw new HttpError(404, 'This folder does not belong to a ticket on the canvas')
       const ticket = { projectId: target.project.id, identifier: target.source }
-      const words = typeof body.text === 'string' ? body.text.trim().slice(0, WALL_LIMITS.question) : ''
+      const words = note(body.text, WALL_NOTE.text, 'text')
       if (!words) throw new HttpError(400, 'Nothing to post')
-      const why = typeof body.why === 'string' && body.why.trim() ? body.why.trim().slice(0, WALL_LIMITS.why) : null
+      const why = id === 'propose' ? note(body.why, WALL_NOTE.why, 'reason') : null
       store.addWallEntry(
         id === 'ask'
           ? { projectId: ticket.projectId, kind: 'decision', question: words, answer: null, why: null, status: 'open', source: ticket.identifier, replacedBy: null, ...author() }

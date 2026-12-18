@@ -3,6 +3,7 @@ import type { Plan } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
+import { WALL_STYLE } from './sharedwall.ts'
 import { layoutDraft, separateAreas } from './linear.ts'
 
 const CLI = shellPath(path.join(import.meta.dirname, '..', 'bin', 'wall.mjs'))
@@ -55,6 +56,7 @@ You are also scoping this project. It has a spec in Linear and its tickets are n
 3. Each time the user settles something, put it on the wall straight away, so ticket sessions follow it later:
    node ${CLI} decide "<the question>" --answer "<what was decided>" --why "<the reason>"
    node ${CLI} remind "<something every ticket session must keep in mind>" --why "<the reason>"
+   ${WALL_STYLE}
 4. When the open questions are settled, write the plan as a JSON file and post it. It appears on the canvas as draft tickets the user can look through:
    {"milestones": [{"name": "…", "tickets": [{"key": "T1", "title": "…", "summary": "the problem and the outcome, two to four sentences", "criteria": ["…"], "blockedBy": ["T0"]}]}]}
    node ${CLI} plan <path to the JSON file>

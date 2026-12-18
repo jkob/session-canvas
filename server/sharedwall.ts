@@ -12,6 +12,9 @@ const DATA = /```json\s*\n([\s\S]*?)\n\s*```/
 /** The longest text a wall entry may hold, applied where entries are written, published and read back. */
 export const WALL_LIMITS = { question: 2000, answer: 2000, why: 1000, name: 80 }
 const LIMITS = WALL_LIMITS
+/** How long a session may make what it posts to the wall, since every session on the project reads every entry. */
+export const WALL_NOTE = { text: 200, why: 120 }
+export const WALL_STYLE = `Write it the way a colleague would on a sticky note: one plain sentence of at most ${WALL_NOTE.text} characters, and a reason of at most ${WALL_NOTE.why}. Every session on the project reads every entry, so give only the fact or the rule. Commands, addresses, keys and background belong in a comment on the Linear ticket or a file in the repo, and the entry says where to find them.`
 const docs = new Map<number, string>()
 const pending = new Map<number, ReturnType<typeof setTimeout>>()
 

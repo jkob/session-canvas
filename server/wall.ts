@@ -2,7 +2,7 @@ import path from 'node:path'
 import type { Project, Session, Ticket, WallEntry } from '../shared.ts'
 import { mentionsIdentifier, sessionMatchesTicket, WALL_SHARE_LIMIT } from '../shared.ts'
 import { store } from './db.ts'
-import { day } from './sharedwall.ts'
+import { day, WALL_STYLE } from './sharedwall.ts'
 import { shellPath } from './platform.ts'
 import { mergeReadiness } from './github.ts'
 
@@ -49,7 +49,8 @@ const CONFLICTS = `Everyone on the project shares this wall, and each entry says
 `
 
 const HOW_TO = `If you hit a project-level question the wall does not answer, post it instead of guessing silently: node ${CLI} ask "<question>". Then continue on your best assumption and say which one you made.
-To suggest a decision or reminder for the other sessions: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions before they are shared.`
+To suggest a decision or reminder for the other sessions: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions before they are shared.
+${WALL_STYLE}`
 
 /** Builds the text a hook hands to a session: the whole wall at session start, only what changed after that. */
 export function wallContext(project: Project, sessionId: string | null, event: string): string {
@@ -109,7 +110,7 @@ export function bossPrompt(project: Project): string {
 For the live state of the project (tickets by milestone, blockers, pull requests, running sessions and the wall) run: node ${CLI} overview. Run it before answering anything about status or progress.
 Read ticket details and the project description with the Linear tools. Read the code in this repository to answer how something works or what a change would affect.
 
-The wall holds this project's decisions and reminders and is shared with every ticket session. When the user settles a direction with you, suggest it for the wall so the ticket sessions follow it: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions on the canvas.
+The wall holds this project's decisions and reminders and is shared with every ticket session. When the user settles a direction with you, suggest it for the wall so the ticket sessions follow it: node ${CLI} propose "<text>" --why "<reason>". The user confirms suggestions on the canvas. ${WALL_STYLE}
 When a change of direction affects existing tickets, name the tickets and what would change in each. Edit Linear tickets only after the user agrees.
 
 Do not edit code, commit or push from this session.`
