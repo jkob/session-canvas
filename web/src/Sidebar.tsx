@@ -145,6 +145,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
   const nextAttachment = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const place = useRef(0)
   const paneId = session?.paneId ?? null
   const currentPane = useRef(paneId)
   currentPane.current = paneId
@@ -234,9 +235,9 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
 
   // The conversation is built again when its tab comes back, which would leave it at the top.
   useLayoutEffect(() => {
-    if (awayFromSession || !scroller.current) return
-    stick.current = true
-    scroller.current.scrollTop = scroller.current.scrollHeight
+    const el = scroller.current
+    if (awayFromSession || !el) return
+    el.scrollTop = stick.current ? el.scrollHeight : place.current
   }, [awayFromSession])
 
   const unread = session?.status === 'done' && !awayFromSession
@@ -496,6 +497,7 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
             onScroll={(e) => {
               const el = e.currentTarget
               stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+              place.current = el.scrollTop
             }}
           >
             {!session.sessionId && <p className="hint">This session has no conversation yet.</p>}
