@@ -378,8 +378,11 @@ async function watchTick() {
     const settings = store.settings()
     const now = Date.now()
     let changed = false
-    for (const watch of store.watchRows()) {
-      if (watch.kind !== 'canvas') continue
+    const rows = store.watchRows().filter((watch) => watch.kind === 'canvas')
+    // A session with several watches is sent back to one pull request at a time.
+    const nudgedAt = new Map<string, number>()
+    for (const watch of rows) nudgedAt.set(watch.terminalId, Math.max(watch.nudgedAt, nudgedAt.get(watch.terminalId) ?? 0))
+    for (const watch of rows) {
       const merge = mergeReadiness(watch.url)
       const session = sessions.find((item) => item.terminalId === watch.terminalId)
       if (session) goneSince.delete(watch.url)
@@ -413,7 +416,7 @@ async function watchTick() {
         }
         continue
       }
-      if (now - watch.nudgedAt < NUDGE_LANDS_MS || now - (nudgeFailedAt.get(watch.url) ?? 0) < NUDGE_AGAIN_MS) continue
+      if (now - nudgedAt.get(watch.terminalId)! < NUDGE_LANDS_MS || now - (nudgeFailedAt.get(watch.url) ?? 0) < NUDGE_AGAIN_MS) continue
       const step = watchStep(watch, merge, () => localCommits(session, merge.headBranch), session.updatedAt ?? 0, now)
       if (step.type === 'nudge') {
         try {
@@ -427,6 +430,7 @@ async function watchTick() {
           }
         }
         store.watchNudged(watch.url, step.key)
+        nudgedAt.set(watch.terminalId, now)
         changed = true
       } else if (step.type === 'settle' && step.stuck !== watch.stuck) {
         store.setWatchStuck(watch.url, step.stuck)

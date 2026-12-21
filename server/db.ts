@@ -325,9 +325,10 @@ export const store = {
 
   watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt, kind, rounds, stuck from watches'),
   watchRows: () => all<WatchRow>('select * from watches'),
-  /** Records a watch; a session runs one watch at a time, so it replaces any other watch in the same terminal. */
+  /** Records a watch. A session runs one /steward, which takes the whole session, so it replaces every watch there; the canvas's own watches are one for each pull request. */
   setWatch(url: string, session: Pick<Session, 'terminalId' | 'claudePid' | 'sessionId'>, kind: Watch['kind'] = 'steward') {
-    run('delete from watches where terminalId = ? or url = ?', session.terminalId, url)
+    if (kind === 'steward') run('delete from watches where terminalId = ?', session.terminalId)
+    run('delete from watches where url = ?', url)
     run('insert into watches (url, terminalId, claudePid, sessionId, startedAt, kind) values (?,?,?,?,?,?)', url, session.terminalId, session.claudePid, session.sessionId, Date.now(), kind)
   },
   /** Ends the /steward watch a terminal runs; the canvas's own watch is not the session's to stop. */
