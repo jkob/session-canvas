@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, type Lane, type Project, type Session, type TranscriptItem, type WallEntry } from '../../shared'
@@ -231,6 +231,13 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
     if (el && stick.current) el.scrollTop = el.scrollHeight
     if (screenBox.current) screenBox.current.scrollTop = screenBox.current.scrollHeight
   }, [transcript, screen, blocked, working, sentAt])
+
+  // The conversation is built again when its tab comes back, which would leave it at the top.
+  useLayoutEffect(() => {
+    if (awayFromSession || !scroller.current) return
+    stick.current = true
+    scroller.current.scrollTop = scroller.current.scrollHeight
+  }, [awayFromSession])
 
   const unread = session?.status === 'done' && !awayFromSession
   const stateSeq = session?.stateSeq
