@@ -45,6 +45,8 @@ const VERIFY: Record<string, { state: MergeState; label: string }> = {
   verifying: { state: 'pending', label: 'Being tested now' },
   'needs-you': { state: 'blocked', label: 'Testing needs you' },
   stale: { state: 'pending', label: 'New commits since it was tested' },
+  implementing: { state: 'blocked', label: 'Failed testing: sent back to the session to fix' },
+  stopped: { state: 'pending', label: 'Test stopped' },
 }
 
 /** Pointer mark with a corner badge showing whether the ticket was tested by using it. */

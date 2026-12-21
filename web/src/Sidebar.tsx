@@ -434,7 +434,13 @@ export function Sidebar({ view, boss, onOpenTicket, sessions, session, transcrip
       )}
       {showTesting && view && (
         <div className="tab-panel">
-          <Verification view={view} />
+          <Verification
+            view={view}
+            onOpenSession={(pane) => {
+              onPickSession(pane)
+              setTab('session')
+            }}
+          />
         </div>
       )}
       {showLinear && view && <LinearTab ticket={view.ticket} />}

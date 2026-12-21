@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { BoardState, ClientMessage, Project, ServerMessage, Session, Ticket } from '../shared.ts'
-import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, DEFAULT_WATCH_PROMPT, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, stewardTarget, wallReplaces, watchRuns, withStewardBot } from '../shared.ts'
+import { ATTACHMENT_MAX_MB, ATTACHMENTS_TOTAL_MAX_MB, DEFAULT_WATCH_PROMPT, MODELS, atPrompt, hasSteward, prIsOpen, prSession, PROJECT_SCOPE, sessionMatchesTicket, stewardTarget, testKey, wallReplaces, watchRuns, withStewardBot } from '../shared.ts'
 import { watchMessage, watchStep, type Local } from './watch.ts'
 import { tidyListedAt, tidyMessage } from './tidy.ts'
 import { config, expand, otherSessionFolder, projectRepo } from './config.ts'
-import { failureMessage, heads, implementers, limits, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
+import { failureMessage, heads, implementers, limits, openPr, parseVerdict, plan, shotsDir, writeVerifierPrompt, type Action } from './cruise.ts'
 import { store } from './db.ts'
 import { comment, mergeReadiness, refreshReadiness, refreshReviewRequests, reviewRequests } from './github.ts'
 import { herdr, HerdrError } from './herdr.ts'
@@ -167,9 +167,9 @@ function syncAll(): Promise<void> {
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 10000 }).trim()
 
 /** Returns the commit a folder is on, or why it cannot be tested as the pull request's latest commit. */
-function testableCommit(ticket: Ticket, cwd: string): { sha: string } | { problem: string } {
+function testableCommit(ticket: Ticket, cwd: string, url: string): { sha: string } | { problem: string } {
   const sha = git(cwd, 'rev-parse', 'HEAD')
-  const latest = heads(ticket)
+  const latest = heads(ticket, url)
   if (!latest.length) return { problem: 'GitHub did not report the pull request\'s latest commit. Test again in a minute.' }
   if (git(cwd, 'status', '--porcelain', '--untracked-files=no')) {
     return { problem: 'The folder has uncommitted changes, so there is no single commit to test. Commit and push them, then test again.' }
@@ -239,41 +239,95 @@ async function startTicketSession(ticketId: number, implement: boolean, promptTe
   return { paneId: created.root_pane.pane_id, path: created.worktree?.path ?? created.root_pane.cwd }
 }
 
-async function startVerifier(ticketId: number) {
+/** True when a folder is a checkout of the repository a pull request is in. */
+function holdsPullRequest(cwd: string, url: string): boolean {
+  const slug = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1].toLowerCase()
+  try {
+    const origin = git(cwd, 'remote', 'get-url', 'origin').toLowerCase().replace(/\/$/, '').replace(/\.git$/, '')
+    return Boolean(slug) && (origin.endsWith(`/${slug}`) || origin.endsWith(`:${slug}`))
+  } catch {
+    return false
+  }
+}
+
+const gitSlow = (cwd: string, ...args: string[]) =>
+  new Promise<void>((resolve, reject) => execFile('git', ['-C', cwd, ...args], { timeout: 60000 }, (err) => (err ? reject(err) : resolve())))
+
+/** Opens a folder of its own for a pull request's test, on a branch only the test uses, so the pull request's branch stays free for its session. */
+async function openTestFolder(repo: string | null, ticket: Ticket, url: string, number: number | null, label: string) {
+  const sha = mergeReadiness(url)?.headSha
+  if (!sha || !number) return { problem: "GitHub did not report the pull request's latest commit. Test again in a minute." }
+  if (!repo || !holdsPullRequest(repo, url)) {
+    return { problem: "This pull request is in another repository than the project's folder. Open a session on its branch, then test again." }
+  }
+  await gitSlow(repo, 'fetch', 'origin', `pull/${number}/head`).catch(() => {})
+  const params = { cwd: repo, branch: `canvas-test/${testKey(ticket.id, url)}`, label, focus: false, trust_repository: true }
+  const opened = await herdr('worktree.open', params, 60000).catch(() => herdr('worktree.create', { ...params, base: sha }, 60000))
+  return { opened, sha }
+}
+
+/** Starts the verifier for a ticket's own test, or with a pull request's address for the test of that pull request. */
+async function startVerifier(ticketId: number, url: string) {
   const ticket = store.ticket(ticketId)
   if (!ticket) return
   const project = store.project(ticket.projectId)
   const repo = projectRepo(project.repoPath)
-  const author = implementers(ticket, sessions)[0]
   await refreshReadiness(ticket.prs.map((pr) => pr.url))
+  const pr = openPr(ticket, url)
+  if (url && !pr) return store.saveRun(ticketId, { stage: 'stopped', note: 'The pull request was merged or closed before it was tested.' }, url)
+  // The last test's session may still be open, in the folder this one needs.
+  const last = sessions.find((item) => item.terminalId === store.run(ticketId, url)?.verifierTerminalId)
+  if (last) await herdr('workspace.close', { workspace_id: last.workspaceId }).catch(() => {})
+  const own = implementers(ticket, sessions)
+  const prBranch = mergeReadiness(url)?.headBranch
+  // A pull request is tested in the session's folder when that is on its branch, and otherwise in a folder of its own.
+  const author = url ? own.find((item) => item.gitBranch !== null && item.gitBranch === prBranch) : own[0]
+  const label = `Verify ${ticket.identifier}${pr ? ` #${pr.number ?? ''}` : ''}`
   let pane
-  let commit = author ? testableCommit(ticket, author.cwd) : null
+  let commit: { sha: string } | { problem: string } | null = author ? testableCommit(ticket, author.cwd, url) : null
   if (author && commit && 'sha' in commit) {
-    pane = (await herdr('workspace.create', { cwd: author.cwd, label: `Verify ${ticket.identifier}`, focus: false })).root_pane
+    pane = (await herdr('workspace.create', { cwd: author.cwd, label, focus: false })).root_pane
   } else if (!author) {
-    const params = { cwd: repo, branch: ticket.branchName ?? ticket.identifier.toLowerCase(), label: `Verify ${ticket.identifier}`, focus: false, trust_repository: true }
-    const opened = await herdr('worktree.open', params, 60000).catch(() => herdr('worktree.create', params, 60000))
-    pane = opened.root_pane
-    commit = testableCommit(ticket, opened.worktree?.path ?? pane.cwd)
-    if ('problem' in commit) await herdr('workspace.close', { workspace_id: pane.workspace_id }).catch(() => {})
+    const params = { cwd: repo, branch: ticket.branchName ?? ticket.identifier.toLowerCase(), label, focus: false, trust_repository: true }
+    const folder = pr
+      ? await openTestFolder(repo, ticket, url, pr.number, label)
+      : { opened: await herdr('worktree.open', params, 60000).catch(() => herdr('worktree.create', params, 60000)), sha: null }
+    if ('problem' in folder) commit = folder
+    else {
+      const { opened } = folder
+      pane = opened.root_pane
+      const dir = opened.worktree?.path ?? opened.root_pane.cwd
+      // Opening a folder that is already open hands back its workspace, which is another session's to keep.
+      if ((await listSessions()).some((session) => session.workspaceId === opened.root_pane.workspace_id)) {
+        commit = { problem: 'Another session is open in the folder this test runs in. Close it, then test again.' }
+      } else {
+        // A folder from an earlier test is still on the commit that test was of, with whatever that test left changed.
+        if (folder.sha) await gitSlow(dir, 'reset', '--hard', folder.sha).catch(() => {})
+        commit = testableCommit(ticket, dir, url)
+        if ('problem' in commit) await herdr('workspace.close', { workspace_id: pane.workspace_id }).catch(() => {})
+      }
+    }
   }
-  if (!commit || 'problem' in commit) return store.saveRun(ticketId, { stage: 'needs-you', note: commit?.problem ?? null })
-  const promptFile = writeVerifierPrompt(ticket)
+  // The user may have stopped the test while its folder was being opened.
+  const stopped = store.run(ticketId, url)?.stage !== 'queued'
+  if (!commit || 'problem' in commit) return stopped ? undefined : store.saveRun(ticketId, { stage: 'needs-you', note: commit?.problem ?? null }, url)
+  if (stopped) return void herdr('workspace.close', { workspace_id: pane.workspace_id }).catch(() => {})
+  const promptFile = writeVerifierPrompt(ticket, url)
   const created = { root_pane: pane }
-  store.saveRun(ticketId, { stage: 'verifying', testedSha: commit.sha, verifierTerminalId: created.root_pane.terminal_id, verdict: null, report: null, note: null })
+  store.saveRun(ticketId, { stage: 'verifying', testedSha: commit.sha, verifierTerminalId: created.root_pane.terminal_id, verdict: null, report: null, note: null }, url)
   await herdr('pane.send_input', {
     pane_id: created.root_pane.pane_id,
     text: claudeCommandLine(
       {
-        env: [`SESSION_CANVAS_VERIFY=${ticketId}`],
+        env: [`SESSION_CANVAS_VERIFY=${ticketId}`, `SESSION_CANVAS_VERIFY_KEY=${testKey(ticketId, url)}`],
         command: config.claudeCmd,
         args: [
           ...modelArgs(),
           '--name',
-          { quote: `Verify ${ticket.identifier}` },
+          { quote: label },
           '--append-system-prompt',
           { fileContents: promptFile },
-          { quote: `Verify ${ticket.identifier} now, following your instructions.` },
+          { quote: `${label} now, following your instructions.` },
         ],
       },
       config.dataDir,
@@ -282,9 +336,22 @@ async function startVerifier(ticketId: number) {
   })
 }
 
-function closeVerifier(terminalId: string | null) {
+function closeVerifier(terminalId: string | null, again = true) {
   const session = sessions.find((item) => item.terminalId === terminalId)
   if (session) herdr('workspace.close', { workspace_id: session.workspaceId }).catch(() => {})
+  // A verifier that has just started is not in the session list yet.
+  else if (terminalId && again) setTimeout(() => closeVerifier(terminalId, false), 10 * 1000)
+}
+
+const VERIFIER_LINGERS_MS = 3 * 60 * 1000
+/** Closes a verifier that has reported, once it has been quiet for a while, so the user can still ask it about its result. */
+function closeVerifierLater(terminalId: string | null) {
+  setTimeout(() => {
+    const session = sessions.find((item) => item.terminalId === terminalId)
+    const busy = session && (session.status === 'working' || session.status === 'blocked' || Date.now() - (session.updatedAt ?? 0) < VERIFIER_LINGERS_MS)
+    if (busy) closeVerifierLater(terminalId)
+    else closeVerifier(terminalId)
+  }, VERIFIER_LINGERS_MS)
 }
 
 async function perform(action: Action) {
@@ -298,10 +365,10 @@ async function perform(action: Action) {
     case 'queue':
       return store.saveRun(action.ticket.id, { stage: 'queued' })
     case 'verify':
-      return startVerifier(action.ticket.id)
+      return startVerifier(action.ticket.id, action.url)
     case 'give-up': {
-      closeVerifier(store.run(action.ticket.id)?.verifierTerminalId ?? null)
-      return store.saveRun(action.ticket.id, { stage: 'needs-you', note: action.note })
+      closeVerifier(store.run(action.ticket.id, action.url)?.verifierTerminalId ?? null)
+      return store.saveRun(action.ticket.id, { stage: action.stage ?? 'needs-you', note: action.note }, action.url)
     }
     case 'pause':
       return store.setCruise(action.cruise.projectId, action.cruise.scope, 'paused', action.reason)
@@ -335,7 +402,8 @@ async function cruiseTick() {
           return
         }
         if (action.type === 'start' || action.type === 'verify') {
-          store.saveRun(action.ticket.id, { stage: 'needs-you', note: `Could not ${action.type === 'start' ? 'start a session' : 'start the verifier'}: ${(err as Error).message}` })
+          const note = `Could not ${action.type === 'start' ? 'start a session' : 'start the verifier'}: ${(err as Error).message}`
+          store.saveRun(action.ticket.id, { stage: 'needs-you', note }, action.type === 'verify' ? action.url : '')
         }
       })
     }
@@ -443,29 +511,41 @@ async function watchTick() {
   }
 }
 
-async function recordVerdict(ticketId: number, body: unknown) {
+async function recordVerdict(ticketId: number, key: string | null, body: unknown) {
   const ticket = store.ticket(ticketId)
-  const run = store.run(ticketId)
-  if (!ticket || !run || run.stage !== 'verifying') throw new HttpError(409, 'No verification is running for this ticket')
+  // An earlier test's session stays open for a while, so a result only counts for the test its session was started for.
+  const run = store.runs().find((item) => item.ticketId === ticketId && item.stage === 'verifying' && (key === null || testKey(ticketId, item.url) === key))
+  if (!ticket || !run) throw new HttpError(409, 'This test is no longer running, so its result was not recorded')
+  const { url } = run
   const { verdict, report } = parseVerdict(body)
   const terminalId = run.verifierTerminalId
-  setTimeout(() => closeVerifier(terminalId), 3 * 60 * 1000)
+  closeVerifierLater(terminalId)
   if (verdict === 'pass') {
     const folder = sessions.find((item) => item.terminalId === terminalId)?.cwd
     if (folder && git(folder, 'rev-parse', 'HEAD') !== run.testedSha) {
-      return store.saveRun(ticketId, { stage: 'queued', verdict, report, note: 'The code changed while it was being tested, so it is being tested again.' })
+      return store.saveRun(ticketId, { stage: 'queued', verdict, report, note: 'The code changed while it was being tested, so it is being tested again.' }, url)
     }
-    return store.saveRun(ticketId, { stage: 'verified', verdict, report, note: null })
+    return store.saveRun(ticketId, { stage: 'verified', verdict, report, note: null }, url)
   }
-  if (verdict === 'unsure') return store.saveRun(ticketId, { stage: 'needs-you', verdict, report, note: report.summary })
+  if (verdict === 'unsure') return store.saveRun(ticketId, { stage: 'needs-you', verdict, report, note: report.summary }, url)
   const rounds = run.rounds + 1
-  const author = implementers(ticket, sessions)[0]
+  const own = implementers(ticket, sessions)
+  const author = url ? prSession(own, mergeReadiness(url)?.headBranch) : own[0]
   if (rounds >= limits.MAX_ROUNDS || !author) {
     const note = author ? `Failed testing ${rounds} times.` : 'Failed testing, and the session that wrote the code is no longer running.'
-    return store.saveRun(ticketId, { stage: 'needs-you', verdict, report, rounds, note })
+    return store.saveRun(ticketId, { stage: 'needs-you', verdict, report, rounds, note }, url)
   }
-  store.saveRun(ticketId, { stage: 'implementing', verdict, report, rounds, note: 'Failed testing; sent back to the session to fix.' })
-  await herdr('agent.prompt', { target: author.paneId, text: failureMessage(ticket, report) })
+  store.saveRun(ticketId, { stage: 'implementing', verdict, report, rounds, note: 'Failed testing; sent back to the session to fix.' }, url)
+  await herdr('agent.prompt', { target: author.paneId, text: failureMessage(ticket, report, url) })
+}
+
+/** The ticket and, when the request names one, the open pull request a test request is about. */
+function testTarget(id: string | undefined, body: any): { ticket: Ticket; url: string } {
+  const ticket = store.ticket(Number(id))
+  if (!ticket) throw new HttpError(404, 'Ticket not found')
+  const url = typeof body.url === 'string' ? body.url : ''
+  if (url && !openPr(ticket, url)) throw new HttpError(404, 'This ticket has no open pull request at that address')
+  return { ticket, url }
 }
 
 /** The user as the author of a wall entry they write or confirm. */
@@ -740,24 +820,32 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       return { ok: true }
     }
     case 'POST tickets/:id/verify': {
-      const ticket = store.ticket(Number(id))
-      if (!ticket) throw new HttpError(404, 'Ticket not found')
-      if (store.run(ticket.id)?.stage === 'verifying') throw new HttpError(409, 'This ticket is being tested right now')
-      store.saveRun(ticket.id, { stage: 'queued', rounds: 0, note: null })
+      const { ticket, url } = testTarget(id, body)
+      if (store.run(ticket.id, url)?.stage === 'verifying') throw new HttpError(409, 'This is being tested right now')
+      store.saveRun(ticket.id, { stage: 'queued', rounds: 0, note: null }, url)
       broadcastBoard()
       return { ok: true }
     }
     case 'POST tickets/:id/verified':
     {
-      const ticket = store.ticket(Number(id))
-      if (!ticket) throw new HttpError(404, 'Ticket not found')
-      store.saveRun(ticket.id, { stage: 'verified', verdict: 'pass', testedSha: heads(ticket)[0] ?? null, note: 'Marked as verified by you.' })
+      const { ticket, url } = testTarget(id, body)
+      if (store.run(ticket.id, url)?.stage === 'verifying') throw new HttpError(409, 'This is being tested right now. Stop the test first.')
+      store.saveRun(ticket.id, { stage: 'verified', verdict: 'pass', testedSha: heads(ticket, url)[0] ?? null, note: 'Marked as verified by you.' }, url)
+      broadcastBoard()
+      return { ok: true }
+    }
+    case 'POST tickets/:id/stop-test': {
+      const { ticket, url } = testTarget(id, body)
+      const run = store.run(ticket.id, url)
+      if (run?.stage !== 'queued' && run?.stage !== 'verifying') throw new HttpError(409, 'No test is waiting or running')
+      if (run.stage === 'verifying') closeVerifier(run.verifierTerminalId)
+      store.saveRun(ticket.id, { stage: 'stopped', note: 'You stopped the test.' }, url)
       broadcastBoard()
       return { ok: true }
     }
     case 'POST verify/:id': {
       if (id !== 'verdict') break
-      await recordVerdict(Number(body.ticketId), body.result)
+      await recordVerdict(Number(body.ticketId), typeof body.key === 'string' ? body.key : null, body.result)
       broadcastBoard()
       return { ok: true }
     }
@@ -895,9 +983,9 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     case 'POST tickets/:id/watch': {
       const ticket = store.ticket(Number(id))
       if (!ticket) throw new HttpError(404, 'Ticket not found')
-      const pr = ticket.prs.find((item) => item.url === body.url)
-      const merge = pr && mergeReadiness(pr.url)
-      if (!pr || !prIsOpen({ ...pr, merge })) throw new HttpError(404, 'This ticket has no open pull request at that address')
+      const pr = openPr(ticket, body.url)
+      if (!pr) throw new HttpError(404, 'This ticket has no open pull request at that address')
+      const merge = mergeReadiness(pr.url)
       if (body.on === false) {
         store.endWatch(pr.url)
         broadcastBoard()
@@ -912,6 +1000,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
           // After a timeout the stop may still arrive, so the canvas takes over either way.
           if (!(err instanceof HerdrError && (err.code === 'timeout' || err.code === 'bad_reply'))) throw err
         })
+        store.endWatches(author.terminalId)
       }
       store.setWatch(pr.url, author, 'canvas')
       broadcastBoard()
@@ -975,9 +1064,9 @@ const server = http.createServer(async (req, res) => {
       throw new HttpError(403, 'Forbidden')
     }
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const shot = url.pathname.match(/^\/api\/shots\/(\d+)\/([\w.-]+\.(png|jpe?g|webp))$/i)
+    const shot = url.pathname.match(/^\/api\/shots\/(\d+(?:-[\w.-]+)?)\/([\w.-]+\.(png|jpe?g|webp))$/i)
     if (shot && req.method === 'GET') {
-      const file = path.join(shotsDir(Number(shot[1])), shot[2])
+      const file = path.join(shotsDir(shot[1]), shot[2])
       if (!fs.existsSync(file)) throw new HttpError(404, 'Not found')
       res.writeHead(200, { 'content-type': `image/${shot[3].toLowerCase().replace('jpg', 'jpeg')}`, 'cache-control': 'no-store' })
       return void fs.createReadStream(file).pipe(res)

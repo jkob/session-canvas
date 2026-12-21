@@ -71,7 +71,7 @@ try {
     const result = await call('/api/verify/verdict', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ticketId: process.env.SESSION_CANVAS_VERIFY, result: JSON.parse(readFileSync(rest[0], 'utf8')) }),
+      body: JSON.stringify({ ticketId: process.env.SESSION_CANVAS_VERIFY, key: process.env.SESSION_CANVAS_VERIFY_KEY, result: JSON.parse(readFileSync(rest[0], 'utf8')) }),
     })
     console.log(result.error ? `Not recorded: ${result.error}` : 'Result recorded. Post it on the pull request, stop what you started, and end your turn.')
   } else if (command === 'overview') {

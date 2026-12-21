@@ -1,11 +1,11 @@
 import { Handle, NodeResizer, Position, type NodeProps, type Node } from '@xyflow/react'
 import { createContext, useContext } from 'react'
 import type { Cruise, DraftTicket, Lane, MergeReadiness, Plan, Project, PullRequest, ReviewRequest } from '../../shared'
-import { openHeads, testIsStale } from '../../shared'
 import { Avatar, MergeBadge, VerifyBadge } from './icons'
 import type { TicketView } from './status'
 import { Wall } from './Wall'
 import { ProgressBar, progressCounts } from './Progress'
+import { leadingTest } from './Verification'
 
 export type ProjectNode = Node<
   { project: Project; views: TicketView[]; needsYou: number; working: number; questions: number; onBoss: () => void; bossStatus: string | null; cruise: Cruise | null; onCruise: (on: boolean) => void; onSync: () => void; onTidy: () => void; onEdit: () => void; plan: Plan | null; canScope: boolean; onScope: () => void; onApprove: () => void; onDiscard: () => void; onResized: (w: number, h: number) => void; theirs: number; onOnlyMine: () => void; reviews: Array<ReviewRequest & { identifier: string }> },
@@ -141,6 +141,7 @@ export function TicketCard({ data }: NodeProps<TicketNode>) {
   const related = useContext(FocusContext)
   const dimmed = related !== null && !related.has(ticket.id)
   const merge = ticketMerge(ticket.prs)
+  const test = leadingTest(view)
   return (
     <div className={`ticket tone-${view.tone}${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${view.theirs ? ' is-theirs' : ''}`} onClick={data.onOpen}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
@@ -156,7 +157,7 @@ export function TicketCard({ data }: NodeProps<TicketNode>) {
         {view.sessions.length > 1 && ` · ${view.sessions.length} sessions`}
       </div>
       <span className="ticket-badges">
-        {view.run && <VerifyBadge stage={testIsStale(view.run, openHeads(view.ticket.prs)) ? 'stale' : view.run.stage} note={view.run.note} />}
+        {test && <VerifyBadge stage={test.stage!} note={test.run?.note} />}
         {merge && <MergeBadge state={merge.state} title={merge.reason} />}
       </span>
       <Handle type="source" position={Position.Right} isConnectable={false} />
