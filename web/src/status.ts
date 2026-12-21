@@ -15,7 +15,7 @@ export interface TicketView {
   theirs: boolean
   /** Open pull requests a watch runs on, in a session that is still open. */
   watchedPrs: string[]
-  /** Terminals of the ticket's sessions that run a watch; a session runs one at a time. */
+  /** Terminals of the ticket's sessions that run a watch. */
   watchingTerminals: string[]
   /** The watches that run on the ticket's open pull requests. */
   watches: Watch[]
