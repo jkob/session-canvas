@@ -9,13 +9,14 @@ export interface TicketView {
   tone: Tone
   label: string
   openBlockers: string[]
-  run: Run | null
+  /** The ticket's tests that still count: its own, and those of its open pull requests. */
+  runs: Run[]
   child: ChildStatus | null
   /** True when someone else has the ticket and none of the user's sessions work on it. */
   theirs: boolean
   /** Open pull requests a watch runs on, in a session that is still open. */
   watchedPrs: string[]
-  /** Terminals of the ticket's sessions that run a watch. */
+  /** Terminals of the ticket's sessions that run a /steward, which covers every pull request of its session. */
   watchingTerminals: string[]
   /** The watches that run on the ticket's open pull requests. */
   watches: Watch[]
@@ -28,12 +29,14 @@ export interface ChildStatus {
 }
 
 /** Returns what a ticket's test session or its pull requests' watch is doing or needs from the user, so it can show on the ticket's own session; the pane is where to answer it. */
-export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'run' | 'watchedPrs' | 'watchingTerminals' | 'watches'>): ChildStatus | null {
+export function childStatus(view: Pick<TicketView, 'ticket' | 'sessions' | 'runs' | 'watchedPrs' | 'watchingTerminals' | 'watches'>): ChildStatus | null {
   if (closed(view.ticket)) return null
-  const tester = view.sessions.find((s) => s.verifierTicketId !== null)
-  if (tester?.status === 'blocked') return { text: 'Test is asking you', tone: 'needs-you', paneId: tester.paneId }
-  if (view.run?.stage === 'needs-you') return { text: 'Testing needs you', tone: 'needs-you', paneId: null }
-  if (tester?.status === 'working') return { text: 'Testing', tone: 'working', paneId: null }
+  // An earlier test's session stays open for a while next to the one that runs now.
+  const testers = view.sessions.filter((s) => s.verifierTicketId !== null)
+  const asking = testers.find((s) => s.status === 'blocked')
+  if (asking) return { text: 'Test is asking you', tone: 'needs-you', paneId: asking.paneId }
+  if (view.runs.some((run) => run.stage === 'needs-you')) return { text: 'Testing needs you', tone: 'needs-you', paneId: null }
+  if (testers.some((s) => s.status === 'working')) return { text: 'Testing', tone: 'working', paneId: null }
   const own = view.sessions.filter((s) => s.verifierTicketId === null)
   const open = view.ticket.prs.filter(prIsOpen)
   const rabbit = open.map((pr) => pr.merge?.rabbit).find((r) => r && r.verdict !== 'approved')
@@ -72,7 +75,8 @@ export function sessionTone(session: Session): { tone: Tone; label: string } {
 export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[], runs: Run[] = [], me: Person | null = null, watches: Watch[] = []): TicketView[] {
   const byIdentifier = new Map(tickets.map((t) => [t.identifier, t]))
   return tickets.map((ticket) => {
-    const mine = sessions.filter((session) => sessionMatchesTicket(session, ticket))
+    // A test session belongs to the ticket it tests, whichever folder it runs in.
+    const mine = sessions.filter((session) => (session.verifierTicketId !== null ? session.verifierTicketId === ticket.id : sessionMatchesTicket(session, ticket)))
     const openBlockers = edges
       .filter((edge) => edge.projectId === ticket.projectId && edge.blocked === ticket.identifier)
       .map((edge) => byIdentifier.get(edge.blocker))
@@ -80,15 +84,15 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     // Naming who has a blocker tells the user whom to ask about it.
     const named = openBlockers.map((b) => (me && ticketOwner(b, me) === 'other' ? `${b.identifier} (${b.assignee})` : b.identifier))
 
-    const run = runs.find((r) => r.ticketId === ticket.id) ?? null
+    const open = ticket.prs.filter(prIsOpen).map((pr) => pr.url)
+    const tests = runs.filter((r) => r.ticketId === ticket.id && (!r.url || open.includes(r.url)))
     // A test session is part of the ticket's own session: it shows only while it tests or needs the user, never as finished.
     const own = mine.filter((s) => s.verifierTicketId === null)
     // A watch on a pull request that has merged or closed has ended, so it no longer covers the session.
-    const open = ticket.prs.filter(prIsOpen).map((pr) => pr.url)
     const running = watches.filter((w) => open.includes(w.url) && own.some((s) => watchRuns(w, s)))
     const watched = running.map((w) => w.url)
-    const watching = own.filter((s) => running.some((w) => watchRuns(w, s))).map((s) => s.terminalId)
-    const child = childStatus({ ticket, sessions: mine, run, watchedPrs: watched, watchingTerminals: watching, watches: running })
+    const watching = own.filter((s) => running.some((w) => w.kind === 'steward' && watchRuns(w, s))).map((s) => s.terminalId)
+    const child = childStatus({ ticket, sessions: mine, runs: tests, watchedPrs: watched, watchingTerminals: watching, watches: running })
     const others = me !== null && ticketOwner(ticket, me) === 'other'
     const asking = own.find((s) => s.status === 'blocked')
     const working = own.find((s) => s.status === 'working')
@@ -106,6 +110,6 @@ export function viewTickets(tickets: Ticket[], edges: Edge[], sessions: Session[
     }
     else [tone, label] = ['ready', others ? `Assigned to ${ticket.assignee}` : 'No session']
     const theirs = others && !own.length
-    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), run, child, theirs, watchedPrs: watched, watchingTerminals: watching, watches: running }
+    return { ticket, sessions: mine, tone, label, openBlockers: openBlockers.map((b) => b.identifier), runs: tests, child, theirs, watchedPrs: watched, watchingTerminals: watching, watches: running }
   })
 }

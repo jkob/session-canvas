@@ -218,7 +218,9 @@ export interface VerifyReport {
 
 export interface Run {
   ticketId: number
-  stage: 'implementing' | 'queued' | 'verifying' | 'verified' | 'needs-you'
+  /** The pull request the test is for, or '' for the ticket's own test, which covers whichever pull request its session's folder is on. */
+  url: string
+  stage: 'implementing' | 'queued' | 'verifying' | 'verified' | 'needs-you' | 'stopped'
   attempts: number
   rounds: number
   byCruise: boolean
@@ -239,6 +241,15 @@ export const prIsOpen = (pr: { status: string; merge?: MergeReadiness }) => !['m
 /** Returns the latest commit of each open pull request GitHub has reported on. */
 export const openHeads = (prs: Array<{ status: string; merge?: MergeReadiness }>) =>
   prs.filter(prIsOpen).flatMap((pr) => (pr.merge?.headSha ? [pr.merge.headSha] : []))
+
+/** The pull requests a test covers: the one it is for, or all of the ticket's for the ticket's own test. */
+export const testedPrs = <T extends { url: string }>(prs: T[], url: string) => (url ? prs.filter((pr) => pr.url === url) : prs)
+
+/** Names a test's prompt file and screenshot folder: the ticket, plus the repository and number of the pull request it is for. */
+export function testKey(ticketId: number, url: string): string {
+  const pr = /([^/]+)\/pull\/(\d+)/.exec(url)
+  return pr ? `${ticketId}-${pr[1].replace(/[^\w.-]/g, '-')}-${pr[2]}` : String(ticketId)
+}
 
 /** Returns true when a passed test no longer covers the pull request's latest commit. */
 export const testIsStale = (run: Pick<Run, 'stage' | 'testedSha'> | null | undefined, heads: string[]) =>

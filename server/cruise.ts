@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Cruise, Person, Run, Session, Ticket, VerifyReport } from '../shared.ts'
-import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testIsStale, ticketClosed, ticketOwner } from '../shared.ts'
+import { openHeads, prIsOpen, PROJECT_SCOPE, sessionMatchesTicket, testedPrs, testIsStale, testKey, ticketClosed, ticketOwner } from '../shared.ts'
 import { config } from './config.ts'
 import { shellPath } from './platform.ts'
 import { store } from './db.ts'
@@ -16,10 +16,10 @@ const MAX_ROUNDS = 2
 export type Action =
   | { type: 'start'; ticket: Ticket }
   | { type: 'queue'; ticket: Ticket }
-  | { type: 'verify'; ticket: Ticket }
+  | { type: 'verify'; ticket: Ticket; url: string }
   | { type: 'pause'; cruise: Cruise; reason: string }
   | { type: 'finish'; cruise: Cruise }
-  | { type: 'give-up'; ticket: Ticket; note: string }
+  | { type: 'give-up'; ticket: Ticket; url: string; note: string; stage?: 'stopped' }
 
 interface State {
   now: number
@@ -41,14 +41,22 @@ const rabbitDone = (ticket: Ticket) =>
     const merge = mergeReadiness(pr.url)
     return !prIsOpen({ ...pr, merge }) || (merge !== undefined && (!merge.rabbit || merge.rabbit.verdict === 'approved'))
   })
-export const heads = (ticket: Ticket) => openHeads(ticket.prs.map((pr) => ({ ...pr, merge: mergeReadiness(pr.url) })))
+/** A ticket's pull request at an address, when it is still open. */
+export function openPr(ticket: Ticket, url: unknown) {
+  const pr = ticket.prs.find((item) => item.url === url)
+  return pr && prIsOpen({ ...pr, merge: mergeReadiness(pr.url) }) ? pr : undefined
+}
+
+/** The latest commits a test may be of: the open pull requests' own, or only the one pull request's when the test is for it. */
+export const heads = (ticket: Ticket, url = '') => openHeads(testedPrs(ticket.prs, url).map((pr) => ({ ...pr, merge: mergeReadiness(pr.url) })))
 export const implementers = (ticket: Ticket, sessions: Session[]) =>
   sessions.filter((s) => s.bossProjectId === null && s.verifierTicketId === null && sessionMatchesTicket(s, ticket))
 
 /** Works out what cruise should do next from the current state, without doing it. */
 export function plan(state: State): Action[] {
   const actions: Action[] = []
-  const runOf = new Map(state.runs.map((run) => [run.ticketId, run]))
+  // Cruise goes by a ticket's own test; a test of one pull request is the user's.
+  const runOf = new Map(state.runs.filter((run) => !run.url).map((run) => [run.ticketId, run]))
   const byIdentifier = new Map(state.tickets.map((t) => [`${t.projectId}:${t.identifier}`, t]))
   const openBlockers = (ticket: Ticket) =>
     state.edges
@@ -66,12 +74,13 @@ export function plan(state: State): Action[] {
     const ticket = state.tickets.find((t) => t.id === verifying.ticketId)
     const alive = state.sessions.some((s) => s.terminalId === verifying.verifierTerminalId)
     const age = state.now - verifying.updatedAt
-    if (ticket && !alive && age > SETTLE_MS) actions.push({ type: 'give-up', ticket, note: 'The verifier session ended without reporting a result.' })
-    else if (ticket && age > VERIFY_TIMEOUT_MS) actions.push({ type: 'give-up', ticket, note: 'Verification took longer than 45 minutes.' })
+    if (ticket && verifying.url && !openPr(ticket, verifying.url)) actions.push({ type: 'give-up', ticket, url: verifying.url, note: 'The pull request was merged or closed while it was being tested.', stage: 'stopped' })
+    else if (ticket && !alive && age > SETTLE_MS) actions.push({ type: 'give-up', ticket, url: verifying.url, note: 'The verifier session ended without reporting a result.' })
+    else if (ticket && age > VERIFY_TIMEOUT_MS) actions.push({ type: 'give-up', ticket, url: verifying.url, note: 'Verification took longer than 45 minutes.' })
   } else {
     const next = state.runs.filter((run) => run.stage === 'queued').sort((a, b) => a.updatedAt - b.updatedAt)[0]
     const ticket = next && state.tickets.find((t) => t.id === next.ticketId)
-    if (ticket) actions.push({ type: 'verify', ticket })
+    if (ticket) actions.push({ type: 'verify', ticket, url: next.url })
   }
 
   // Tickets someone else has are theirs: cruise neither starts them nor waits for them to move on or finish.
@@ -103,7 +112,7 @@ export function plan(state: State): Action[] {
         continue
       }
       if (implementers(ticket, state.sessions).length || openBlockers(ticket).length || !settled) continue
-      if (run?.stage === 'needs-you') continue
+      if (run?.stage === 'needs-you' || run?.stage === 'stopped') continue
       const untouched = ticket.stateType === 'backlog' || ticket.stateType === 'unstarted'
       if (!untouched && !run?.attempts && !run?.byCruise) continue
       if (run && run.attempts >= MAX_ATTEMPTS) {
@@ -118,21 +127,31 @@ export function plan(state: State): Action[] {
   return actions
 }
 
-export const shotsDir = (ticketId: number) => path.join(config.dataDir, 'verify', String(ticketId))
+/** The folder a test's screenshots are kept in, by its test key. */
+export const shotsDir = (key: string) => path.join(config.dataDir, 'verify', key)
 
-/** Writes the standing instructions for a ticket's verifier session and returns the file path. */
-export function writeVerifierPrompt(ticket: Ticket): string {
-  const shots = shotsDir(ticket.id)
+/** Writes the standing instructions for a verifier session, for the ticket or for one of its pull requests, and returns the file path. */
+export function writeVerifierPrompt(ticket: Ticket, url = ''): string {
+  const key = testKey(ticket.id, url)
+  const shots = shotsDir(key)
   fs.rmSync(shots, { recursive: true, force: true })
   fs.mkdirSync(shots, { recursive: true })
-  const file = path.join(config.dataDir, `verify-prompt-${ticket.id}.md`)
+  const file = path.join(config.dataDir, `verify-prompt-${key}.md`)
+  const issue = `Linear issue ${ticket.identifier} "${ticket.title}" (${ticket.url})`
+  const pr = ticket.prs.find((item) => item.url === url)
+  const role = pr
+    ? `You are the verifier for pull request ${pr.url} "${pr.title}", one of the pull requests of ${issue}. Another session wrote the code, and this folder is on that pull request's latest commit. Your only job is to check, by actually using the feature, that this pull request does its part of what the issue asks.`
+    : `You are the verifier for ${issue}. Another session wrote the code in this folder and opened a pull request. Your only job is to check, by actually using the feature, that it does what the issue asks.`
+  const criteria = pr
+    ? "Read the issue in Linear and the pull request's description, and list what this pull request should make true: the issue's acceptance criteria it covers, and what its description says it does. Leave out what belongs to the issue's other pull requests."
+    : 'Read the issue in Linear and list its acceptance criteria. If it has none, derive them from what the issue asks for.'
   fs.writeFileSync(
     file,
-    `You are the verifier for Linear issue ${ticket.identifier} "${ticket.title}" (${ticket.url}). Another session wrote the code in this folder and opened a pull request. Your only job is to check, by actually using the feature, that it does what the issue asks. You did not write this code: judge it against the issue, not against how it was built.
+    `${role} You did not write this code: judge it against the issue, not against how it was built.
 
 Steps:
-1. Read the issue in Linear and list its acceptance criteria. If it has none, derive them from what the issue asks for. If you cannot tell what to check, stop and report "unsure" with your question.
-2. Start what you need from this folder with the repo's own dev command (see CLAUDE.md and README; ports are fixed, so stop anything you started when you are done).
+1. ${criteria} If you cannot tell what to check, stop and report "unsure" with your question.
+2. Start what you need from this folder with the repo's own dev command (see CLAUDE.md and README; ports are fixed, so stop anything you started when you are done). If something started from another folder already holds a port you need, do not stop it and do not test against it: report "unsure" and name the port.
 3. Use the feature the way a person would. For anything with a screen, drive it in Chrome with the browser tools: click, type, look at the result. For work with no screen (a table, an API route, a worker), check it directly: run the query, call the route, trigger the job.
 4. Take a screenshot for each criterion you check in the browser and save it into ${shellPath(shots)} with a short file name.
 5. Do not fix anything, and do not edit, commit, push, pull, stash or check out anything: the result only counts for the exact commit that is checked out now. If something fails, describe exactly what you did and what happened.
@@ -141,7 +160,7 @@ When you are done, write a JSON file and report it:
   {"verdict": "pass" | "fail" | "unsure", "summary": "one or two sentences", "criteria": [{"text": "the criterion", "result": "pass" | "fail" | "skipped", "note": "what you did and saw", "screenshot": "file name in the screenshot folder, if any"}]}
   node ${CLI} verdict <path to the JSON file>
 Use "pass" only when every criterion you could check passed and none that matters was skipped. Use "unsure" when you could not check, and put your question in the summary.
-After reporting, also post the same result as a comment on the pull request with gh pr comment, stop anything you started, and end your turn.`,
+After reporting, also post the same result as a comment on the pull request with gh pr comment${pr ? ` ${pr.url}` : ''}, stop anything you started, and end your turn.`,
   )
   return file
 }
@@ -158,10 +177,11 @@ export function parseVerdict(body: any): { verdict: NonNullable<Run['verdict']>;
   return { verdict: body.verdict, report: { summary: String(body.summary ?? '').slice(0, 1500), criteria } }
 }
 
-/** Describes a failed verification for the session that wrote the code. */
-export function failureMessage(ticket: Ticket, report: VerifyReport): string {
+/** Describes a failed verification for the session that wrote the code; a test of one pull request is not run again on its own. */
+export function failureMessage(ticket: Ticket, report: VerifyReport, url = ''): string {
   const failed = report.criteria.filter((c) => c.result === 'fail').map((c) => `- ${c.text}: ${c.note ?? 'failed'}`)
-  return `A separate session tested ${ticket.identifier} by using it, and it did not pass.\n${report.summary}\n${failed.join('\n')}\nFix this and push to the same pull request. It will be tested again once you are done.`
+  const next = url ? 'Fix this and push to that pull request.' : 'Fix this and push to the same pull request. It will be tested again once you are done.'
+  return `A separate session tested ${url || ticket.identifier} by using it, and it did not pass.\n${report.summary}\n${failed.join('\n')}\n${next}`
 }
 
 export const limits = { MAX_ROUNDS }

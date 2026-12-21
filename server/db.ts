@@ -5,6 +5,9 @@ import { DEFAULT_SETTINGS, type Cruise, type Edge, type Lane, type Person, type 
 import { config } from './config.ts'
 
 fs.mkdirSync(config.dataDir, { recursive: true })
+const RUN_COLUMNS = `ticketId integer not null, url text not null default '', stage text not null, attempts integer not null default 0, rounds integer not null default 0,
+  byCruise integer not null default 0, testedSha text, verifierTerminalId text, verdict text, report text, note text, updatedAt integer not null, primary key (ticketId, url)`
+
 const db = new DatabaseSync(path.join(config.dataDir, 'canvas.db'))
 
 db.exec(`
@@ -78,17 +81,7 @@ db.exec(`
     startedAt integer not null,
     primary key (projectId, scope)
   );
-  create table if not exists runs (
-    ticketId integer primary key,
-    stage text not null,
-    attempts integer not null default 0,
-    rounds integer not null default 0,
-    verifierTerminalId text,
-    verdict text,
-    report text,
-    note text,
-    updatedAt integer not null
-  );
+  create table if not exists runs (${RUN_COLUMNS});
   create table if not exists lanes (
     projectId integer not null references projects(id) on delete cascade,
     milestoneId text not null,
@@ -110,6 +103,11 @@ if (!ticketColumns.includes('milestoneId')) db.exec('alter table tickets add col
 const runColumns = (db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>).map((c) => c.name)
 if (!runColumns.includes('byCruise')) db.exec('alter table runs add column byCruise integer not null default 0')
 if (!runColumns.includes('testedSha')) db.exec('alter table runs add column testedSha text')
+// A test is kept for each pull request, and SQLite cannot change a table's key in place, so the table is built again.
+if (!runColumns.includes('url')) {
+  const kept = 'ticketId, stage, attempts, rounds, byCruise, testedSha, verifierTerminalId, verdict, report, note, updatedAt'
+  db.exec(`begin; create table runs_keyed (${RUN_COLUMNS}); insert into runs_keyed (${kept}) select ${kept} from runs; drop table runs; alter table runs_keyed rename to runs; commit;`)
+}
 const watchColumns = (db.prepare('pragma table_info(watches)').all() as Array<{ name: string }>).map((c) => c.name)
 if (!watchColumns.includes('claudePid')) db.exec('alter table watches add column claudePid integer')
 if (!watchColumns.includes('sessionId')) db.exec('alter table watches add column sessionId text')
@@ -156,15 +154,16 @@ export const store = {
     )
   },
   runs: () => all<RunRow>('select * from runs').map((row): Run => ({ ...row, byCruise: Boolean(row.byCruise), report: row.report ? JSON.parse(row.report) : null })),
-  run: (ticketId: number) => store.runs().find((item) => item.ticketId === ticketId),
-  saveRun(ticketId: number, patch: Partial<Omit<Run, 'ticketId' | 'updatedAt'>>) {
-    const current = store.run(ticketId)
+  /** A ticket's own test, or with a pull request's address the test of that pull request. */
+  run: (ticketId: number, url = '') => store.runs().find((item) => item.ticketId === ticketId && item.url === url),
+  saveRun(ticketId: number, patch: Partial<Omit<Run, 'ticketId' | 'url' | 'updatedAt'>>, url = '') {
+    const current = store.run(ticketId, url)
     const next = { stage: 'implementing', attempts: 0, rounds: 0, byCruise: false, testedSha: null, verifierTerminalId: null, verdict: null, report: null, note: null, ...current, ...patch }
     run(
-      `insert into runs (ticketId, stage, attempts, rounds, byCruise, testedSha, verifierTerminalId, verdict, report, note, updatedAt) values (?,?,?,?,?,?,?,?,?,?,?)
-       on conflict (ticketId) do update set stage = excluded.stage, attempts = excluded.attempts, rounds = excluded.rounds, byCruise = excluded.byCruise, testedSha = excluded.testedSha,
+      `insert into runs (ticketId, url, stage, attempts, rounds, byCruise, testedSha, verifierTerminalId, verdict, report, note, updatedAt) values (?,?,?,?,?,?,?,?,?,?,?,?)
+       on conflict (ticketId, url) do update set stage = excluded.stage, attempts = excluded.attempts, rounds = excluded.rounds, byCruise = excluded.byCruise, testedSha = excluded.testedSha,
          verifierTerminalId = excluded.verifierTerminalId, verdict = excluded.verdict, report = excluded.report, note = excluded.note, updatedAt = excluded.updatedAt`,
-      ticketId, next.stage, next.attempts, next.rounds, next.byCruise ? 1 : 0, next.testedSha, next.verifierTerminalId, next.verdict, next.report ? JSON.stringify(next.report) : null, next.note, Date.now(),
+      ticketId, url, next.stage, next.attempts, next.rounds, next.byCruise ? 1 : 0, next.testedSha, next.verifierTerminalId, next.verdict, next.report ? JSON.stringify(next.report) : null, next.note, Date.now(),
     )
   },
 
@@ -325,7 +324,7 @@ export const store = {
 
   watches: () => all<Watch>('select url, terminalId, claudePid, sessionId, startedAt, kind, rounds, stuck from watches'),
   watchRows: () => all<WatchRow>('select * from watches'),
-  /** Records a watch. A session runs one /steward, which takes the whole session, so it replaces every watch there; the canvas's own watches are one for each pull request. */
+  /** Records a watch; a /steward takes the whole session, so it replaces every watch there. */
   setWatch(url: string, session: Pick<Session, 'terminalId' | 'claudePid' | 'sessionId'>, kind: Watch['kind'] = 'steward') {
     if (kind === 'steward') run('delete from watches where terminalId = ?', session.terminalId)
     run('delete from watches where url = ?', url)
